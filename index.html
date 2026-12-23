@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>DartMind Vision – Homography, Mask, Learning &amp; Remote Cam</title>
+  <title>DartMind Vision – Homography, Overlay, Learning &amp; Remote Cam</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
       --bg: #07080c;
-      --panel: rgba(24, 26, 33, 0.9);
-      --panel-2: rgba(34, 37, 47, 0.94);
+      --panel: rgba(24, 26, 33, 0.92);
+      --panel-2: rgba(34, 37, 47, 0.96);
       --border: rgba(255, 255, 255, 0.12);
       --text: #f5f7fb;
       --muted: #9aa3b2;
@@ -39,7 +39,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 10px 14px;
-      background: rgba(10, 12, 17, 0.9);
+      background: rgba(10, 12, 17, 0.92);
       backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border);
     }
@@ -232,7 +232,7 @@
     }
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
       gap: 10px;
       margin-top: 10px;
       padding-top: 10px;
@@ -276,7 +276,7 @@
 
       <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
         <div>
-          <strong>Kamera, 4-Punkt-Homografie &amp; Anlernen</strong>
+          <strong>Kamera, Eckpunkte-Overlay &amp; Anlernen</strong>
           <div id="camStatus" class="muted">Hinweis: Kamera erfordert HTTPS oder localhost.</div>
         </div>
         <div class="row">
@@ -284,6 +284,8 @@
           <button id="btnCalibMode" class="active">Modus: 4 Punkte</button>
           <button id="btnTipMode">Modus: Spitze antippen</button>
           <button id="btnResetPts">Punkte reset</button>
+          <button id="btnTrackCorners" class="warn">Ecken finden</button>
+          <button id="btnAutoTrack">Auto-Track: Aus</button>
           <button id="btnScanRef" class="warn">Leeres Board scannen</button>
           <button id="btnDetectDart" class="ok">Dart erfassen</button>
         </div>
@@ -300,21 +302,23 @@
           <input id="rngThresh" type="range" min="25" max="180" value="75" />
         </div>
         <div class="ctrl">
-          <label>Maske anzeigen: <span id="lblMask">An</span></label>
-          <button id="btnToggleMask" class="active" style="width:100%;">Maske an/aus</button>
+          <label>Maske &amp; Overlay: <span id="lblMask">An</span></label>
+          <button id="btnToggleMask" class="active" style="width:100%;">Maske/Overlay an/aus</button>
         </div>
         <div class="ctrl">
           <label>Gelernte Korrekturen: <span id="lblSamples">0</span></label>
           <div class="row">
             <button id="btnLearnHit" class="ok">Korrektur merken</button>
             <button id="btnClearLearn" class="danger">Lernen löschen</button>
+            <button id="btnCopyPrompt">KI-Prompt kopieren</button>
           </div>
         </div>
       </div>
 
       <div id="calibHint" class="muted" style="margin-top: 8px;">
-        1) 4 Punkte am äußeren Doppelring setzen: oben (20/1), rechts (6/10), unten (19/3), links (11/14).
-        2) Leeres Board scannen. 3) Nach dem Wurf „Dart erfassen“ – bei Fehltreffer im Keypad den echten Treffer wählen und „Korrektur merken“ drücken.
+        1) 4 Eckpunkte am äußeren Doppelring setzen: oben (20/1), rechts (6/10), unten (19/3), links (11/14).
+        2) Leeres Board scannen (speichert Anker-Patches).
+        3) Bei Wurf „Dart erfassen“ – bei Fehltreffer im Keypad den echten Treffer wählen und „Korrektur merken“ drücken.
       </div>
     </section>
 
@@ -388,6 +392,13 @@
   <script>
     const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('dartmind_sync_v1') : null;
     const LEARN_KEY = 'dartmind_vision_learn_v1';
+    const PEER_PREFIX = 'dartmind-cam-';
+    const SECTORS = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+    const CHECKOUTS = {
+      170: 'T20 · T20 · Bull', 167: 'T20 · T19 · Bull', 164: 'T20 · T18 · Bull',
+      161: 'T20 · T17 · Bull', 160: 'T20 · T20 · D20', 120: 'S20 · 20 · D20',
+      100: 'T20 · D20', 80: 'T20 · D10', 60: '20 · D20', 50: 'Bull', 40: 'D20', 32: 'D16'
+    };
 
     const state = {
       activePlayer: 0,
@@ -404,14 +415,28 @@
       previewLarge: false
     };
 
-    const CHECKOUTS = {
-      170: 'T20 · T20 · Bull', 167: 'T20 · T19 · Bull', 164: 'T20 · T18 · Bull',
-      161: 'T20 · T17 · Bull', 160: 'T20 · T20 · D20', 120: 'S20 · 20 · D20',
-      100: 'T20 · D20', 80: 'T20 · D10', 60: '20 · D20', 50: 'Bull', 40: 'D20', 32: 'D16'
-    };
-    const SECTORS = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
-
+    // --- DOM-Referenzen (einmalig) ---
     const numGrid = document.getElementById('numGrid');
+    const dualLayout = document.getElementById('dualLayout');
+    const phonePanel = document.getElementById('phonePanel');
+    const tvPanel = document.getElementById('tvPanel');
+    const tvStage = document.getElementById('tvStage');
+    const tvMount = document.getElementById('tvMount');
+    const phoneTvWrap = document.getElementById('phoneTvWrap');
+    const camPanel = document.getElementById('camPanel');
+    const video = document.getElementById('video');
+    const calibCanvas = document.getElementById('calibCanvas');
+    const ctx = calibCanvas.getContext('2d');
+
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = 240; workCanvas.height = 180;
+    const wctx = workCanvas.getContext('2d');
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = 240; maskCanvas.height = 180;
+    const mctx = maskCanvas.getContext('2d');
+
+    // --- Keypad & Scoreboard ---
     for (let n = 1; n <= 20; n++) {
       const b = document.createElement('button');
       b.textContent = n;
@@ -519,22 +544,12 @@
     document.getElementById('btn25').onclick = () => setSlotHit(25, 1, '25');
     document.getElementById('btnBull').onclick = () => setSlotHit(50, 1, 'BULL');
     document.getElementById('btnMiss').onclick = () => setSlotHit(0, 0, 'MISS');
-    document.getElementById('btnUndo').onclick = () => {
-      state.currentDarts[state.selectedSlot] = null;
-      broadcastAndRender();
-    };
+    document.getElementById('btnUndo').onclick = () => { state.currentDarts[state.selectedSlot] = null; broadcastAndRender(); };
     document.getElementById('btnNextTurn').onclick = commitTurn;
     document.getElementById('btnResetMatch').onclick = () => {
       state.scores = [501, 501]; state.activePlayer = 0; state.currentDarts = [null, null, null];
       broadcastAndRender();
     };
-
-    const dualLayout = document.getElementById('dualLayout');
-    const phonePanel = document.getElementById('phonePanel');
-    const tvPanel = document.getElementById('tvPanel');
-    const tvStage = document.getElementById('tvStage');
-    const tvMount = document.getElementById('tvMount');
-    const phoneTvWrap = document.getElementById('phoneTvWrap');
 
     function setViewMode(mode) {
       ['btnModeDual', 'btnModePhone', 'btnModeTV'].forEach(id => document.getElementById(id).classList.remove('active'));
@@ -569,30 +584,14 @@
       const w = window.open(location.href, 'DartMindTV', 'width=1280,height=720');
       if (w) setTimeout(() => channel?.postMessage({ type: 'state', state }), 400);
     };
-    document.getElementById('btnTogglePreview').onclick = () => {
-      state.previewVisible = !state.previewVisible;
-      setViewMode('phone');
-    };
-    document.getElementById('btnSizePreview').onclick = () => {
-      state.previewLarge = !state.previewLarge;
-      setViewMode('phone');
-    };
+    document.getElementById('btnTogglePreview').onclick = () => { state.previewVisible = !state.previewVisible; setViewMode('phone'); };
+    document.getElementById('btnSizePreview').onclick = () => { state.previewLarge = !state.previewLarge; setViewMode('phone'); };
 
-    // --- Kamera, Homografie & Anlernen (einmalig deklariert) ---
-    const camPanel = document.getElementById('camPanel');
-    const video = document.getElementById('video');
-    const calibCanvas = document.getElementById('calibCanvas');
-    const ctx = calibCanvas.getContext('2d');
-
+    // --- PeerJS Remote Cam ---
     let peer = null;
     let localStream = null;
-    let dataConn = null;
-    let activeCall = null;
-    const PEER_PREFIX = 'dartmind-cam-';
 
-    function setRemoteStatus(msg) {
-      document.getElementById('remoteStatus').textContent = msg;
-    }
+    function setRemoteStatus(msg) { document.getElementById('remoteStatus').textContent = msg; }
 
     async function ensureLocalCamera() {
       if (localStream) return localStream;
@@ -605,10 +604,7 @@
     }
 
     document.getElementById('btnRoleSender').onclick = async () => {
-      if (typeof Peer === 'undefined') {
-        setRemoteStatus('Fehler: PeerJS konnte nicht geladen werden.');
-        return;
-      }
+      if (typeof Peer === 'undefined') return setRemoteStatus('Fehler: PeerJS nicht geladen.');
       document.getElementById('senderInfo').classList.remove('hidden');
       document.getElementById('receiverInfo').classList.add('hidden');
       const code = String(Math.floor(1000 + Math.random() * 9000));
@@ -617,7 +613,7 @@
 
       try {
         await ensureLocalCamera();
-        document.getElementById('camStatus').textContent = 'Kamera aktiv. Handy jetzt ruhig im Stativ lassen.';
+        document.getElementById('camStatus').textContent = 'Kamera aktiv. Handy ruhig im Stativ lassen.';
       } catch (e) {
         document.getElementById('camStatus').textContent = 'Kamera blockiert: ' + e.message;
       }
@@ -625,19 +621,13 @@
       if (peer) peer.destroy();
       peer = new Peer(PEER_PREFIX + code);
       peer.on('open', () => setRemoteStatus('Bereit – Code ' + code + ' am PC eingeben'));
-      peer.on('error', (err) => setRemoteStatus('Verbindungsfehler: ' + err.type));
-
+      peer.on('error', (err) => setRemoteStatus('Fehler: ' + err.type));
       peer.on('connection', (conn) => {
-        dataConn = conn;
         conn.on('data', async (msg) => {
           if (msg === 'REQ_STREAM') {
-            try {
-              const stream = await ensureLocalCamera();
-              activeCall = peer.call(conn.peer, stream);
-              setRemoteStatus('Live-Bild wird an PC gesendet.');
-            } catch (e) {
-              setRemoteStatus('Stream-Fehler: ' + e.message);
-            }
+            const stream = await ensureLocalCamera();
+            peer.call(conn.peer, stream);
+            setRemoteStatus('Live-Bild wird an PC gesendet.');
           }
         });
       });
@@ -651,24 +641,15 @@
 
     document.getElementById('btnConnectRemote').onclick = () => {
       const code = document.getElementById('inpRoomCode').value.trim();
-      if (code.length !== 4) {
-        setRemoteStatus('Bitte 4-stelligen Code eingeben.');
-        return;
-      }
-      if (typeof Peer === 'undefined') {
-        setRemoteStatus('Fehler: PeerJS nicht geladen.');
-        return;
-      }
+      if (code.length !== 4) return setRemoteStatus('Bitte 4-stelligen Code eingeben.');
+      if (typeof Peer === 'undefined') return setRemoteStatus('Fehler: PeerJS nicht geladen.');
       setRemoteStatus('Verbinde mit Handy ' + code + '…');
       if (peer) peer.destroy();
       peer = new Peer();
       peer.on('error', (err) => setRemoteStatus('Fehler: ' + err.type));
       peer.on('open', () => {
         const conn = peer.connect(PEER_PREFIX + code);
-        conn.on('open', () => {
-          conn.send('REQ_STREAM');
-          setRemoteStatus('Verbunden – fordere Video an…');
-        });
+        conn.on('open', () => { conn.send('REQ_STREAM'); setRemoteStatus('Verbunden – fordere Video an…'); });
       });
       peer.on('call', (call) => {
         call.answer();
@@ -676,11 +657,12 @@
           video.srcObject = remoteStream;
           video.play?.().catch(() => {});
           setRemoteStatus('Live-Bild vom Handy aktiv!');
-          document.getElementById('camStatus').textContent = 'Remote-Stream aktiv. Jetzt hier am PC die 4 Punkte setzen.';
+          document.getElementById('camStatus').textContent = 'Remote-Stream aktiv. Jetzt am PC die 4 Eckpunkte setzen.';
         });
       });
     };
 
+    // --- Homografie, Anker-Tracking, Overlay & Lernen ---
     let calibPts = [];
     let homography = null;
     let refFrame = null;
@@ -688,75 +670,57 @@
     let lastTipNorm = null;
     let showMask = true;
     let interactionMode = 'calib';
+    let anchorPatches = [];
+    let autoTrackTimer = null;
 
     let learnedSamples = [];
     try { learnedSamples = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]'); } catch (_) {}
 
-    function updateLearnLabel() {
-      document.getElementById('lblSamples').textContent = String(learnedSamples.length);
-    }
+    function updateLearnLabel() { document.getElementById('lblSamples').textContent = String(learnedSamples.length); }
     updateLearnLabel();
 
-    document.getElementById('btnCamDrawer').onclick = () => {
-      camPanel.classList.toggle('hidden');
-      drawOverlay();
-    };
-
+    document.getElementById('btnCamDrawer').onclick = () => { camPanel.classList.toggle('hidden'); drawOverlay(); };
     document.getElementById('btnStartCam').onclick = async () => {
-      try {
-        await ensureLocalCamera();
-        document.getElementById('camStatus').textContent = 'Kamera aktiv. 4 Punkte setzen und leeres Board scannen.';
-      } catch (e) {
-        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS nötig): ' + e.message;
-      }
+      try { await ensureLocalCamera(); document.getElementById('camStatus').textContent = 'Kamera aktiv.'; }
+      catch (e) { document.getElementById('camStatus').textContent = 'Kamera blockiert: ' + e.message; }
     };
-
     document.getElementById('btnCalibMode').onclick = () => {
       interactionMode = 'calib';
       document.getElementById('btnCalibMode').classList.add('active');
       document.getElementById('btnTipMode').classList.remove('active');
     };
-
     document.getElementById('btnTipMode').onclick = () => {
       interactionMode = 'tip';
       document.getElementById('btnTipMode').classList.add('active');
       document.getElementById('btnCalibMode').classList.remove('active');
     };
-
     document.getElementById('btnToggleMask').onclick = () => {
       showMask = !showMask;
       document.getElementById('lblMask').textContent = showMask ? 'An' : 'Aus';
       document.getElementById('btnToggleMask').classList.toggle('active', showMask);
       drawOverlay();
     };
-
-    document.getElementById('rngThresh').oninput = (e) => {
-      document.getElementById('lblThresh').textContent = e.target.value;
-    };
+    document.getElementById('rngThresh').oninput = (e) => { document.getElementById('lblThresh').textContent = e.target.value; };
 
     function solveHomography(srcPts, dstPts) {
       const A = [];
       for (let i = 0; i < 4; i++) {
-        const [x, y] = srcPts[i];
-        const [u, v] = dstPts[i];
+        const [x, y] = srcPts[i], [u, v] = dstPts[i];
         A.push([-x, -y, -1, 0, 0, 0, u * x, u * y, u]);
         A.push([0, 0, 0, -x, -y, -1, v * x, v * y, v]);
       }
-      const M = A.map(row => row.slice(0, 8));
-      const b = A.map(row => -row[8]);
-      const n = 8;
-      for (let col = 0; col < n; col++) {
+      const M = A.map(r => r.slice(0, 8)), b = A.map(r => -r[8]);
+      for (let col = 0; col < 8; col++) {
         let piv = col;
-        for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
-        [M[col], M[piv]] = [M[piv], M[col]];
-        [b[col], b[piv]] = [b[piv], b[col]];
+        for (let r = col + 1; r < 8; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        [M[col], M[piv]] = [M[piv], M[col]]; [b[col], b[piv]] = [b[piv], b[col]];
         const div = M[col][col] || 1e-9;
-        for (let c = col; c < n; c++) M[col][c] /= div;
+        for (let c = col; c < 8; c++) M[col][c] /= div;
         b[col] /= div;
-        for (let r = 0; r < n; r++) {
+        for (let r = 0; r < 8; r++) {
           if (r === col) continue;
           const f = M[r][col];
-          for (let c = col; c < n; c++) M[r][c] -= f * M[col][c];
+          for (let c = col; c < 8; c++) M[r][c] -= f * M[col][c];
           b[r] -= f * b[col];
         }
       }
@@ -770,9 +734,7 @@
 
     function recomputeHomography() {
       if (calibPts.length !== 4) { homography = null; return; }
-      const src = calibPts.map(p => [p.x, p.y]);
-      const dst = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-      homography = solveHomography(src, dst);
+      homography = solveHomography(calibPts.map(p => [p.x, p.y]), [[0, -1], [1, 0], [0, 1], [-1, 0]]);
     }
 
     function applyLearnedBias(bx, by) {
@@ -782,28 +744,25 @@
         const d = Math.hypot(bx - s.bx, by - s.by);
         if (d > 0.45) continue;
         const w = 1 / (d * d + 0.015);
-        wSum += w;
-        dxSum += w * (s.tx - s.bx);
-        dySum += w * (s.ty - s.by);
+        wSum += w; dxSum += w * (s.tx - s.bx); dySum += w * (s.ty - s.by);
       }
       if (!wSum) return [bx, by];
-      const blend = 0.75;
-      return [bx + (dxSum / wSum) * blend, by + (dySum / wSum) * blend];
+      return [bx + (dxSum / wSum) * 0.75, by + (dySum / wSum) * 0.75];
     }
 
     function boardCoordToHit(bx, by) {
       const [x, y] = applyLearnedBias(bx, by);
       const r = Math.hypot(x, y);
-      if (r > 1.18) return { n: 0, m: 0, type: 'MISS', r, deg: 0 };
-      if (r <= 0.075) return { n: 50, m: 1, type: 'BULL', r, deg: 0 };
-      if (r <= 0.175) return { n: 25, m: 1, type: '25', r, deg: 0 };
-      let deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360) % 360;
+      if (r > 1.18) return { n: 0, m: 0, type: 'MISS', r };
+      if (r <= 0.075) return { n: 50, m: 1, type: 'BULL', r };
+      if (r <= 0.175) return { n: 25, m: 1, type: '25', r };
+      const deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360) % 360;
       const sector = SECTORS[Math.floor(((deg + 9) % 360) / 18)];
       let m = 1;
       if (r >= 0.56 && r <= 0.65) m = 3;
       else if (r >= 0.90 && r <= 1.04) m = 2;
-      else if (r > 1.04) return { n: 0, m: 0, type: 'MISS', r, deg };
-      return { n: sector, m, type: 'NUM', r, deg };
+      else if (r > 1.04) return { n: 0, m: 0, type: 'MISS', r };
+      return { n: sector, m, type: 'NUM', r };
     }
 
     function hitToBoardCoord(hit) {
@@ -811,8 +770,7 @@
       if (hit.type === '25') return [0.12, 0];
       if (hit.type === 'MISS') return [1.2, 0];
       const idx = SECTORS.indexOf(hit.n);
-      const deg = (idx >= 0 ? idx * 18 : 0) - 90;
-      const rad = deg * Math.PI / 180;
+      const rad = ((idx >= 0 ? idx * 18 : 0) - 90) * Math.PI / 180;
       const r = hit.m === 3 ? 0.605 : hit.m === 2 ? 0.97 : 0.78;
       return [Math.cos(rad) * r, Math.sin(rad) * r];
     }
@@ -836,20 +794,14 @@
         const hit = boardCoordToHit(bx, by);
         setSlotHit(hit.n, hit.m, hit.type);
         document.getElementById('camStatus').textContent = `Spitze gesetzt: ${hitLabel(hit)} (r=${hit.r.toFixed(2)})`;
-      } else {
-        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte setzen.';
       }
       drawOverlay();
     };
 
     document.getElementById('btnResetPts').onclick = () => {
-      calibPts = []; homography = null; lastTipNorm = null; maskOverlay = null;
+      calibPts = []; homography = null; anchorPatches = []; lastTipNorm = null; maskOverlay = null;
       drawOverlay();
     };
-
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = 240; workCanvas.height = 180;
-    const wctx = workCanvas.getContext('2d');
 
     function captureCoverFrame() {
       if (!video.videoWidth || !video.videoHeight) return null;
@@ -857,13 +809,235 @@
       const cw = workCanvas.width, ch = workCanvas.height;
       const vAspect = vw / vh, cAspect = cw / ch;
       let sx = 0, sy = 0, sw = vw, sh = vh;
-      if (vAspect > cAspect) {
-        sw = vh * cAspect; sx = (vw - sw) / 2;
-      } else {
-        sh = vw / cAspect; sy = (vh - sh) / 2;
-      }
+      if (vAspect > cAspect) { sw = vh * cAspect; sx = (vw - sw) / 2; }
+      else { sh = vw / cAspect; sy = (vh - sh) / 2; }
       wctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
       const img = wctx.getImageData(0, 0, cw, ch);
       let mean = 0;
-      for (let i = 0; i < img.data.length; i += 4) {
-        mean += 0
+      for (let i = 0; i < img.data.length; i += 4) mean += 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
+      return { data: img.data, mean: mean / (cw * ch), w: cw, h: ch };
+    }
+
+    function buildAnchorPatches() {
+      anchorPatches = [];
+      if (!refFrame || calibPts.length !== 4) return;
+      const { w, h, data } = refFrame;
+      const radius = 10;
+      anchorPatches = calibPts.map(pt => {
+        const cx = Math.round(pt.x * w), cy = Math.round(pt.y * h);
+        const patch = new Float32Array((radius * 2 + 1) * (radius * 2 + 1));
+        let k = 0;
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            const p = (Math.min(h - 1, Math.max(0, cy + dy)) * w + Math.min(w - 1, Math.max(0, cx + dx))) * 4;
+            patch[k++] = 0.299 * data[p] + 0.587 * data[p+1] + 0.114 * data[p+2];
+          }
+        }
+        return { cx, cy, radius, patch };
+      });
+    }
+
+    function trackAnchorPoints() {
+      const cur = captureCoverFrame();
+      if (!cur || anchorPatches.length !== 4) {
+        document.getElementById('camStatus').textContent = 'Erst 4 Eckpunkte setzen und leeres Board scannen.';
+        return;
+      }
+      const { w, h, data } = cur;
+      const searchRadius = 26;
+      const nextPts = [];
+
+      for (let i = 0; i < 4; i++) {
+        const a = anchorPatches[i];
+        let best = Infinity, bx = a.cx, by = a.cy;
+        for (let sy = a.cy - searchRadius; sy <= a.cy + searchRadius; sy += 2) {
+          for (let sx = a.cx - searchRadius; sx <= a.cx + searchRadius; sx += 2) {
+            let sad = 0, k = 0;
+            for (let dy = -a.radius; dy <= a.radius; dy += 2) {
+              for (let dx = -a.radius; dx <= a.radius; dx += 2) {
+                const p = (Math.min(h - 1, Math.max(0, sy + dy)) * w + Math.min(w - 1, Math.max(0, sx + dx))) * 4;
+                const lum = 0.299 * data[p] + 0.587 * data[p+1] + 0.114 * data[p+2];
+                sad += Math.abs(lum - a.patch[k]);
+                k += 2;
+              }
+            }
+            if (sad < best) { best = sad; bx = sx; by = sy; }
+          }
+        }
+        nextPts.push(Math.hypot(bx - a.cx, by - a.cy) <= searchRadius * 1.35 ? { x: bx / w, y: by / h } : calibPts[i]);
+      }
+      calibPts = nextPts;
+      recomputeHomography();
+      drawOverlay();
+      document.getElementById('camStatus').textContent = 'Eckpunkte erkannt – Overlay aktualisiert.';
+    }
+
+    document.getElementById('btnTrackCorners').onclick = trackAnchorPoints;
+    document.getElementById('btnAutoTrack').onclick = (e) => {
+      if (autoTrackTimer) {
+        clearInterval(autoTrackTimer); autoTrackTimer = null;
+        e.target.textContent = 'Auto-Track: Aus'; e.target.classList.remove('active');
+      } else {
+        buildAnchorPatches();
+        autoTrackTimer = setInterval(trackAnchorPoints, 1200);
+        e.target.textContent = 'Auto-Track: An'; e.target.classList.add('active');
+      }
+    };
+
+    document.getElementById('btnScanRef').onclick = () => {
+      refFrame = captureCoverFrame();
+      if (!refFrame) return (document.getElementById('camStatus').textContent = 'Kein Videobild vorhanden.');
+      maskOverlay = null;
+      buildAnchorPatches();
+      drawOverlay();
+      document.getElementById('camStatus').textContent = 'Referenz & Anker-Patches gespeichert.';
+    };
+
+    document.getElementById('btnDetectDart').onclick = () => {
+      const cur = captureCoverFrame();
+      if (!cur || !refFrame || !homography) {
+        document.getElementById('camStatus').textContent = '4 Punkte setzen, leeres Board scannen und Video aktivieren.';
+        return;
+      }
+      const thresh = Number(document.getElementById('rngThresh').value);
+      const gain = refFrame.mean / Math.max(1, cur.mean);
+      const maskImg = wctx.createImageData(cur.w, cur.h);
+      let sumX = 0, sumY = 0, count = 0;
+
+      for (let y = 0; y < cur.h; y++) {
+        for (let x = 0; x < cur.w; x++) {
+          const i = (y * cur.w + x) * 4;
+          const diff = (
+            Math.abs(Math.min(255, cur.data[i] * gain) - refFrame.data[i]) +
+            Math.abs(Math.min(255, cur.data[i+1] * gain) - refFrame.data[i+1]) +
+            Math.abs(Math.min(255, cur.data[i+2] * gain) - refFrame.data[i+2])
+          ) / 3;
+          if (diff > thresh) {
+            const nx = x / cur.w, ny = y / cur.h;
+            const [bx, by] = applyH(homography, nx, ny);
+            if (Math.hypot(bx, by) <= 1.22) {
+              maskImg.data[i] = 255; maskImg.data[i+1] = 45; maskImg.data[i+2] = 85; maskImg.data[i+3] = 135;
+              sumX += nx; sumY += ny; count++;
+            }
+          }
+        }
+      }
+      maskOverlay = maskImg;
+      if (count < 12) {
+        drawOverlay();
+        document.getElementById('camStatus').textContent = `Zu wenig Änderung (${count} px).`;
+        return;
+      }
+      lastTipNorm = { x: sumX / count, y: sumY / count };
+      const [bx, by] = applyH(homography, lastTipNorm.x, lastTipNorm.y);
+      const hit = boardCoordToHit(bx, by);
+      setSlotHit(hit.n, hit.m, hit.type);
+      drawOverlay();
+      document.getElementById('camStatus').textContent = `Treffer: ${hitLabel(hit)} (${count} px)`;
+    };
+
+    document.getElementById('btnLearnHit').onclick = () => {
+      if (!homography || !lastTipNorm) return (document.getElementById('camStatus').textContent = 'Erst Dart erfassen oder Spitze antippen.');
+      const curSlot = state.currentDarts[state.selectedSlot] || state.currentDarts[(state.selectedSlot + 2) % 3];
+      if (!curSlot) return (document.getElementById('camStatus').textContent = 'Im Keypad zuerst den echten Treffer wählen.');
+      const [bx, by] = applyH(homography, lastTipNorm.x, lastTipNorm.y);
+      const [tx, ty] = hitToBoardCoord(curSlot);
+      learnedSamples.push({ bx, by, tx, ty });
+      if (learnedSamples.length > 150) learnedSamples.shift();
+      localStorage.setItem(LEARN_KEY, JSON.stringify(learnedSamples));
+      updateLearnLabel();
+      document.getElementById('camStatus').textContent = `Gelernt: ${hitLabel(curSlot)} gemerkt.`;
+    };
+
+    document.getElementById('btnClearLearn').onclick = () => {
+      learnedSamples = []; localStorage.removeItem(LEARN_KEY); updateLearnLabel();
+      document.getElementById('camStatus').textContent = 'Gelernte Korrekturen gelöscht.';
+    };
+
+    document.getElementById('btnCopyPrompt').onclick = async () => {
+      const slot = state.currentDarts[state.selectedSlot] || state.currentDarts[(state.selectedSlot + 2) % 3];
+      const summary = learnedSamples.slice(-10).map(s => `(${s.bx.toFixed(2)},${s.by.toFixed(2)})->(${s.tx.toFixed(2)},${s.ty.toFixed(2)})`).join('; ');
+      const prompt = `DartMind Vision Check: Aktueller Slot=${hitLabel(slot)}, Kalibrierpunkte=${calibPts.length}/4, Letzte Korrekturen=${summary || 'keine'}. Bitte prüfe den Treffer auf dem angehängten Board-Foto.`;
+      try { await navigator.clipboard.writeText(prompt); document.getElementById('camStatus').textContent = 'KI-Prompt kopiert.'; }
+      catch (_) { document.getElementById('camStatus').textContent = 'Clipboard blockiert.'; }
+    };
+
+    function drawDartboardOverlay() {
+      if (calibPts.length !== 4) return;
+      const cw = calibCanvas.width, ch = calibCanvas.height;
+      const [pTop, pRight, pBot, pLeft] = calibPts;
+      const cx = (pTop.x + pBot.x) * 0.5, cy = (pTop.y + pBot.y) * 0.5;
+      const toCanvas = (bx, by) => {
+        const vx = bx >= 0 ? (pRight.x - cx) * bx : (cx - pLeft.x) * bx;
+        const vy = by >= 0 ? (pBot.y - cy) * by : (cy - pTop.y) * by;
+        return [(cx + vx) * cw, (cy + vy) * ch];
+      };
+
+      const rings = [
+        { r: 0.075, color: 'rgba(255,69,58,0.85)', w: 1.5 },
+        { r: 0.175, color: 'rgba(48,209,88,0.85)', w: 1.5 },
+        { r: 0.56,  color: 'rgba(255,214,10,0.65)', w: 1.2 },
+        { r: 0.65,  color: 'rgba(255,214,10,0.85)', w: 1.5 },
+        { r: 0.90,  color: 'rgba(10,132,255,0.65)', w: 1.2 },
+        { r: 1.00,  color: 'rgba(10,132,255,0.95)', w: 2 }
+      ];
+      rings.forEach(ring => {
+        ctx.strokeStyle = ring.color; ctx.lineWidth = ring.w; ctx.beginPath();
+        for (let a = 0; a <= 360; a += 6) {
+          const rad = a * Math.PI / 180;
+          const [px, py] = toCanvas(Math.cos(rad) * ring.r, Math.sin(rad) * ring.r);
+          a === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      });
+
+      ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let i = 0; i < 20; i++) {
+        const rad = ((i * 18 - 9) - 90) * Math.PI / 180;
+        const [x0, y0] = toCanvas(Math.cos(rad) * 0.175, Math.sin(rad) * 0.175);
+        const [x1, y1] = toCanvas(Math.cos(rad) * 1.0, Math.sin(rad) * 1.0);
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+
+        const lrad = (i * 18 - 90) * Math.PI / 180;
+        const [lx, ly] = toCanvas(Math.cos(lrad) * 1.12, Math.sin(lrad) * 1.12);
+        ctx.fillStyle = '#fff'; ctx.fillText(String(SECTORS[i]), lx, ly);
+      }
+    }
+
+    function drawOverlay() {
+      calibCanvas.width = calibCanvas.clientWidth || 640;
+      calibCanvas.height = calibCanvas.clientHeight || 480;
+      ctx.clearRect(0, 0, calibCanvas.width, calibCanvas.height);
+
+      if (showMask && maskOverlay) {
+        mctx.putImageData(maskOverlay, 0, 0);
+        ctx.drawImage(maskCanvas, 0, 0, calibCanvas.width, calibCanvas.height);
+      }
+
+      if (showMask && calibPts.length === 4) drawDartboardOverlay();
+
+      if (calibPts.length > 1) {
+        ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.beginPath();
+        calibPts.forEach((p, i) => i ? ctx.lineTo(p.x * calibCanvas.width, p.y * calibCanvas.height) : ctx.moveTo(p.x * calibCanvas.width, p.y * calibCanvas.height));
+        if (calibPts.length === 4) ctx.closePath();
+        ctx.stroke();
+      }
+
+      calibPts.forEach((p, i) => {
+        ctx.fillStyle = '#30d158'; ctx.beginPath();
+        ctx.arc(p.x * calibCanvas.width, p.y * calibCanvas.height, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(String(i + 1), p.x * calibCanvas.width + 10, p.y * calibCanvas.height + 4);
+      });
+
+      if (lastTipNorm) {
+        ctx.strokeStyle = '#ff9f0a'; ctx.lineWidth = 2.5; ctx.beginPath();
+        ctx.arc(lastTipNorm.x * calibCanvas.width, lastTipNorm.y * calibCanvas.height, 10, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
