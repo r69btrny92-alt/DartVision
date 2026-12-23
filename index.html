@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>DartMind Vision – Dual-Screen &amp; Camera Calibration</title>
+  <title>DartMind Vision – Homography, Mask &amp; Learning</title>
   <style>
     :root {
       --bg: #07080c;
-      --panel: rgba(24, 26, 33, 0.88);
-      --panel-2: rgba(34, 37, 47, 0.92);
+      --panel: rgba(24, 26, 33, 0.9);
+      --panel-2: rgba(34, 37, 47, 0.94);
       --border: rgba(255, 255, 255, 0.12);
       --text: #f5f7fb;
       --muted: #9aa3b2;
@@ -38,7 +38,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 10px 14px;
-      background: rgba(10, 12, 17, 0.88);
+      background: rgba(10, 12, 17, 0.9);
       backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border);
     }
@@ -72,7 +72,7 @@
 
     .dual-grid {
       display: grid;
-      grid-template-columns: minmax(320px, 430px) 1fr;
+      grid-template-columns: minmax(320px, 440px) 1fr;
       gap: 14px;
       align-items: start;
     }
@@ -182,6 +182,16 @@
       height: 100%;
       object-fit: cover;
     }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .ctrl label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .ctrl input[type="range"] { width: 100%; }
     .muted { color: var(--muted); font-size: 12px; }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .hidden { display: none !important; }
@@ -203,22 +213,45 @@
     <section id="camPanel" class="card hidden">
       <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
         <div>
-          <strong>Kamera, 4-Punkt-Homografie &amp; Differenzbild</strong>
+          <strong>Kamera, 4-Punkt-Homografie &amp; Anlernen</strong>
           <div id="camStatus" class="muted">Hinweis: Kamera erfordert HTTPS oder localhost.</div>
         </div>
         <div class="row">
           <button id="btnStartCam" class="ok">Kamera starten</button>
+          <button id="btnCalibMode" class="active">Modus: 4 Punkte</button>
+          <button id="btnTipMode">Modus: Spitze antippen</button>
           <button id="btnResetPts">Punkte reset</button>
           <button id="btnScanRef" class="warn">Leeres Board scannen</button>
           <button id="btnDetectDart" class="ok">Dart erfassen</button>
         </div>
       </div>
+
       <div class="cam-box">
         <video id="video" playsinline muted autoplay></video>
         <canvas id="calibCanvas" class="overlay"></canvas>
       </div>
+
+      <div class="controls-grid">
+        <div class="ctrl">
+          <label>Schwellwert Diff: <span id="lblThresh">75</span></label>
+          <input id="rngThresh" type="range" min="25" max="180" value="75" />
+        </div>
+        <div class="ctrl">
+          <label>Maske anzeigen: <span id="lblMask">An</span></label>
+          <button id="btnToggleMask" class="active" style="width:100%;">Maske an/aus</button>
+        </div>
+        <div class="ctrl">
+          <label>Gelernte Korrekturen: <span id="lblSamples">0</span></label>
+          <div class="row">
+            <button id="btnLearnHit" class="ok">Korrektur merken</button>
+            <button id="btnClearLearn" class="danger">Lernen löschen</button>
+          </div>
+        </div>
+      </div>
+
       <div id="calibHint" class="muted" style="margin-top: 8px;">
-        Tippe 4 Punkte am äußeren Doppelring: 1) oben (20/1), 2) rechts (6/10), 3) unten (19/3), 4) links (11/14).
+        1) 4 Punkte am äußeren Doppelring setzen: oben (20/1), rechts (6/10), unten (19/3), links (11/14).
+        2) Leeres Board scannen. 3) Nach dem Wurf „Dart erfassen“ – bei Fehltreffer im Keypad den echten Treffer wählen und „Korrektur merken“ drücken (oder „Modus: Spitze antippen“).
       </div>
     </section>
 
@@ -291,6 +324,8 @@
 
   <script>
     const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('dartmind_sync_v1') : null;
+    const LEARN_KEY = 'dartmind_vision_learn_v1';
+
     const state = {
       activePlayer: 0,
       scores: [501, 501],
@@ -311,13 +346,13 @@
       161: 'T20 · T17 · Bull', 160: 'T20 · T20 · D20', 120: 'S20 · 20 · D20',
       100: 'T20 · D20', 80: 'T20 · D10', 60: '20 · D20', 50: 'Bull', 40: 'D20', 32: 'D16'
     };
+    const SECTORS = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
 
-    const sectors = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
     const numGrid = document.getElementById('numGrid');
     for (let n = 1; n <= 20; n++) {
       const b = document.createElement('button');
       b.textContent = n;
-      b.onclick = () => setSlotHit(n, state.mult);
+      b.onclick = () => setSlotHit(n, state.mult, 'NUM');
       numGrid.appendChild(b);
     }
 
@@ -478,92 +513,352 @@
       setViewMode('phone');
     };
 
+    // --- Kamera, Homografie & Anlernen ---
     const camPanel = document.getElementById('camPanel');
     const video = document.getElementById('video');
     const calibCanvas = document.getElementById('calibCanvas');
     const ctx = calibCanvas.getContext('2d');
-    let calibPts = [];
-    let refFrame = null;
 
-    document.getElementById('btnCamDrawer').onclick = () => camPanel.classList.toggle('hidden');
+    let calibPts = []; // normalisierte Bildkoordinaten (0..1) im cover-abgebildeten Raum
+    let homography = null;
+    let refFrame = null;
+    let maskOverlay = null; // ImageData für sichtbare Differenz-Maske
+    let lastTipNorm = null;
+    let showMask = true;
+    let interactionMode = 'calib'; // 'calib' | 'tip'
+
+    let learnedSamples = [];
+    try { learnedSamples = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]'); } catch (_) {}
+
+    function updateLearnLabel() {
+      document.getElementById('lblSamples').textContent = String(learnedSamples.length);
+    }
+    updateLearnLabel();
+
+    document.getElementById('btnCamDrawer').onclick = () => {
+      camPanel.classList.toggle('hidden');
+      drawOverlay();
+    };
 
     document.getElementById('btnStartCam').onclick = async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
         video.srcObject = stream;
-        document.getElementById('camStatus').textContent = 'Kamera aktiv.';
+        document.getElementById('camStatus').textContent = 'Kamera aktiv. 4 Punkte setzen und leeres Board scannen.';
       } catch (e) {
-        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS/localhost nötig): ' + e.message;
+        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS nötig): ' + e.message;
       }
     };
 
-    calibCanvas.onclick = (e) => {
-      if (calibPts.length >= 4) return;
-      const r = calibCanvas.getBoundingClientRect();
-      calibPts.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
-      drawCalib();
+    document.getElementById('btnCalibMode').onclick = () => {
+      interactionMode = 'calib';
+      document.getElementById('btnCalibMode').classList.add('active');
+      document.getElementById('btnTipMode').classList.remove('active');
     };
 
-    document.getElementById('btnResetPts').onclick = () => { calibPts = []; drawCalib(); };
+    document.getElementById('btnTipMode').onclick = () => {
+      interactionMode = 'tip';
+      document.getElementById('btnTipMode').classList.add('active');
+      document.getElementById('btnCalibMode').classList.remove('active');
+    };
 
-    function drawCalib() {
+    document.getElementById('btnToggleMask').onclick = () => {
+      showMask = !showMask;
+      document.getElementById('lblMask').textContent = showMask ? 'An' : 'Aus';
+      document.getElementById('btnToggleMask').classList.toggle('active', showMask);
+      drawOverlay();
+    };
+
+    document.getElementById('rngThresh').oninput = (e) => {
+      document.getElementById('lblThresh').textContent = e.target.value;
+    };
+
+    // DLT-Homografie: 4 Bildpunkte -> Einheitskreis [-1..1, -1..1] (äußerer Doppelring)
+    function solveHomography(srcPts, dstPts) {
+      const A = [];
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = srcPts[i];
+        const [u, v] = dstPts[i];
+        A.push([-x, -y, -1, 0, 0, 0, u * x, u * y, u]);
+        A.push([0, 0, 0, -x, -y, -1, v * x, v * y, v]);
+      }
+      // Gauß-Elimination für 8x8 auf h8 = 1
+      const M = A.map(row => row.slice(0, 8));
+      const b = A.map(row => -row[8]);
+      const n = 8;
+      for (let col = 0; col < n; col++) {
+        let piv = col;
+        for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        [M[col], M[piv]] = [M[piv], M[col]];
+        [b[col], b[piv]] = [b[piv], b[col]];
+        const div = M[col][col] || 1e-9;
+        for (let c = col; c < n; c++) M[col][c] /= div;
+        b[col] /= div;
+        for (let r = 0; r < n; r++) {
+          if (r === col) continue;
+          const f = M[r][col];
+          for (let c = col; c < n; c++) M[r][c] -= f * M[col][c];
+          b[r] -= f * b[col];
+        }
+      }
+      return [...b, 1];
+    }
+
+    function applyH(H, x, y) {
+      const w = H[6] * x + H[7] * y + H[8] || 1e-9;
+      return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
+    }
+
+    function recomputeHomography() {
+      if (calibPts.length !== 4) { homography = null; return; }
+      const src = calibPts.map(p => [p.x, p.y]);
+      // 1) oben (0, -1), 2) rechts (1, 0), 3) unten (0, 1), 4) links (-1, 0)
+      const dst = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+      homography = solveHomography(src, dst);
+    }
+
+    function applyLearnedBias(bx, by) {
+      if (!learnedSamples.length) return [bx, by];
+      // Lokale IDW-Korrektur (max. Einfluss im Radius 0.35)
+      let wSum = 0, dxSum = 0, dySum = 0;
+      for (const s of learnedSamples) {
+        const d = Math.hypot(bx - s.bx, by - s.by);
+        if (d > 0.45) continue;
+        const w = 1 / (d * d + 0.015);
+        wSum += w;
+        dxSum += w * (s.tx - s.bx);
+        dySum += w * (s.ty - s.by);
+      }
+      if (!wSum) return [bx, by];
+      const blend = 0.75;
+      return [bx + (dxSum / wSum) * blend, by + (dySum / wSum) * blend];
+    }
+
+    function boardCoordToHit(bx, by) {
+      const [x, y] = applyLearnedBias(bx, by);
+      const r = Math.hypot(x, y);
+      if (r > 1.18) return { n: 0, m: 0, type: 'MISS', r, deg: 0 };
+      if (r <= 0.075) return { n: 50, m: 1, type: 'BULL', r, deg: 0 };
+      if (r <= 0.175) return { n: 25, m: 1, type: '25', r, deg: 0 };
+
+      // 0° oben im Uhrzeigersinn
+      let deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360) % 360;
+      const sector = SECTORS[Math.floor(((deg + 9) % 360) / 18)];
+
+      // Relative Ring-Radien bezogen auf äußeren Doppelring (= 1.0)
+      let m = 1;
+      if (r >= 0.56 && r <= 0.65) m = 3;
+      else if (r >= 0.90 && r <= 1.04) m = 2;
+      else if (r > 1.04) return { n: 0, m: 0, type: 'MISS', r, deg };
+
+      return { n: sector, m, type: 'NUM', r, deg };
+    }
+
+    function hitToBoardCoord(hit) {
+      if (hit.type === 'BULL') return [0, 0];
+      if (hit.type === '25') return [0.12, 0];
+      if (hit.type === 'MISS') return [1.2, 0];
+      const idx = SECTORS.indexOf(hit.n);
+      const deg = (idx >= 0 ? idx * 18 : 0) - 90;
+      const rad = deg * Math.PI / 180;
+      const r = hit.m === 3 ? 0.605 : hit.m === 2 ? 0.97 : 0.78;
+      return [Math.cos(rad) * r, Math.sin(rad) * r];
+    }
+
+    calibCanvas.onclick = (e) => {
+      const rect = calibCanvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+
+      if (interactionMode === 'calib') {
+        if (calibPts.length >= 4) return;
+        calibPts.push({ x: nx, y: ny });
+        recomputeHomography();
+        drawOverlay();
+        return;
+      }
+
+      // Modus: Spitze antippen
+      lastTipNorm = { x: nx, y: ny };
+      if (homography) {
+        const [bx, by] = applyH(homography, nx, ny);
+        const hit = boardCoordToHit(bx, by);
+        setSlotHit(hit.n, hit.m, hit.type);
+        document.getElementById('camStatus').textContent =
+          `Spitze gesetzt: ${hitLabel(hit)} (r=${hit.r.toFixed(2)})`;
+      } else {
+        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte setzen.';
+      }
+      drawOverlay();
+    };
+
+    document.getElementById('btnResetPts').onclick = () => {
+      calibPts = []; homography = null; lastTipNorm = null; maskOverlay = null;
+      drawOverlay();
+    };
+
+    // Erzeugt ein normiertes Graustufen-Frame (cover-angepasst an Canvas-Aspekt)
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = 240; workCanvas.height = 180;
+    const wctx = workCanvas.getContext('2d');
+
+    function captureCoverFrame() {
+      if (!video.videoWidth || !video.videoHeight) return null;
+      const vw = video.videoWidth, vh = video.videoHeight;
+      const cw = workCanvas.width, ch = workCanvas.height;
+      const vAspect = vw / vh, cAspect = cw / ch;
+      let sx = 0, sy = 0, sw = vw, sh = vh;
+      if (vAspect > cAspect) {
+        sw = vh * cAspect;
+        sx = (vw - sw) / 2;
+      } else {
+        sh = vw / cAspect;
+        sy = (vh - sh) / 2;
+      }
+      wctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
+      const img = wctx.getImageData(0, 0, cw, ch);
+      // Helligkeits-Mittelwert für grobe Belichtungs-Normierung
+      let mean = 0;
+      for (let i = 0; i < img.data.length; i += 4) {
+        mean += 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
+      }
+      mean /= (cw * ch);
+      return { data: img.data, mean, w: cw, h: ch };
+    }
+
+    document.getElementById('btnScanRef').onclick = () => {
+      refFrame = captureCoverFrame();
+      if (!refFrame) return;
+      maskOverlay = null;
+      document.getElementById('camStatus').textContent = 'Referenz (leeres Board) gespeichert.';
+    };
+
+    document.getElementById('btnDetectDart').onclick = () => {
+      const cur = captureCoverFrame();
+      if (!cur || !refFrame) {
+        document.getElementById('camStatus').textContent = 'Erst Kamera starten und leeres Board scannen.';
+        return;
+      }
+      if (!homography) {
+        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte am Doppelring setzen.';
+        return;
+      }
+
+      const thresh = Number(document.getElementById('rngThresh').value);
+      const gain = refFrame.mean / Math.max(1, cur.mean);
+      const maskImg = wctx.createImageData(cur.w, cur.h);
+
+      let sumX = 0, sumY = 0, count = 0;
+      const candidates = [];
+
+      for (let y = 0; y < cur.h; y++) {
+        for (let x = 0; x < cur.w; x++) {
+          const i = (y * cur.w + x) * 4;
+          const rCur = Math.min(255, cur.data[i] * gain);
+          const gCur = Math.min(255, cur.data[i+1] * gain);
+          const bCur = Math.min(255, cur.data[i+2] * gain);
+          const diff = (Math.abs(rCur - refFrame.data[i]) + Math.abs(gCur - refFrame.data[i+1]) + Math.abs(bCur - refFrame.data[i+2])) / 3;
+
+          if (diff > thresh) {
+            const nx = x / cur.w, ny = y / cur.h;
+            const [bx, by] = applyH(homography, nx, ny);
+            if (Math.hypot(bx, by) <= 1.22) {
+              maskImg.data[i] = 255; maskImg.data[i+1] = 45; maskImg.data[i+2] = 85; maskImg.data[i+3] = 135;
+              sumX += nx; sumY += ny; count++;
+              candidates.push({ nx, ny, bx, by });
+            }
+          }
+        }
+      }
+
+      maskOverlay = maskImg;
+      if (count < 12) {
+        drawOverlay();
+        document.getElementById('camStatus').textContent = `Zu wenig Änderung (${count} px). Schwellwert prüfen.`;
+        return;
+      }
+
+      // Schwerpunkt der Maske als Startpunkt für Spitze
+      const meanX = sumX / count, meanY = sumY / count;
+      lastTipNorm = { x: meanX, y: meanY };
+      const [bx, by] = applyH(homography, meanX, meanY);
+      const hit = boardCoordToHit(bx, by);
+      setSlotHit(hit.n, hit.m, hit.type);
+      drawOverlay();
+      document.getElementById('camStatus').textContent = `Treffer: ${hitLabel(hit)} (${count} px)`;
+    };
+
+    // Anlernen: aktuellen Slot-Treffer mit letzter erkannter/getippter Board-Position verknüpfen
+    document.getElementById('btnLearnHit').onclick = () => {
+      if (!homography || !lastTipNorm) {
+        document.getElementById('camStatus').textContent = 'Erst Dart erfassen oder Spitze antippen.';
+        return;
+      }
+      const curSlot = state.currentDarts[state.selectedSlot] || state.currentDarts[(state.selectedSlot + 2) % 3];
+      if (!curSlot) {
+        document.getElementById('camStatus').textContent = 'Im Keypad zuerst den echten Treffer wählen.';
+        return;
+      }
+      const [bx, by] = applyH(homography, lastTipNorm.x, lastTipNorm.y);
+      const [tx, ty] = hitToBoardCoord(curSlot);
+      learnedSamples.push({ bx, by, tx, ty });
+      if (learnedSamples.length > 150) learnedSamples.shift();
+      localStorage.setItem(LEARN_KEY, JSON.stringify(learnedSamples));
+      updateLearnLabel();
+      document.getElementById('camStatus').textContent = `Gelernt: ${hitLabel(curSlot)} gemerkt.`;
+    };
+
+    document.getElementById('btnClearLearn').onclick = () => {
+      learnedSamples = [];
+      localStorage.removeItem(LEARN_KEY);
+      updateLearnLabel();
+      document.getElementById('camStatus').textContent = 'Gelernte Korrekturen gelöscht.';
+    };
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = 240; maskCanvas.height = 180;
+    const mctx = maskCanvas.getContext('2d');
+
+    function drawOverlay() {
       calibCanvas.width = calibCanvas.clientWidth || 640;
       calibCanvas.height = calibCanvas.clientHeight || 480;
       ctx.clearRect(0, 0, calibCanvas.width, calibCanvas.height);
+
+      if (showMask && maskOverlay) {
+        mctx.putImageData(maskOverlay, 0, 0);
+        ctx.drawImage(maskCanvas, 0, 0, calibCanvas.width, calibCanvas.height);
+      }
+
       if (calibPts.length > 1) {
-        ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2;
+        ctx.strokeStyle = '#0a84ff';
+        ctx.lineWidth = 2;
         ctx.beginPath();
         calibPts.forEach((p, i) => i ? ctx.lineTo(p.x * calibCanvas.width, p.y * calibCanvas.height) : ctx.moveTo(p.x * calibCanvas.width, p.y * calibCanvas.height));
         if (calibPts.length === 4) ctx.closePath();
         ctx.stroke();
       }
+
       calibPts.forEach((p, i) => {
         ctx.fillStyle = '#30d158';
-        ctx.beginPath(); ctx.arc(p.x * calibCanvas.width, p.y * calibCanvas.height, 7, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.fillText(String(i + 1), p.x * calibCanvas.width + 10, p.y * calibCanvas.height + 4);
+        ctx.beginPath();
+        ctx.arc(p.x * calibCanvas.width, p.y * calibCanvas.height, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(String(i + 1), p.x * calibCanvas.width + 10, p.y * calibCanvas.height + 4);
       });
+
+      if (lastTipNorm) {
+        ctx.strokeStyle = '#ff9f0a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(lastTipNorm.x * calibCanvas.width, lastTipNorm.y * calibCanvas.height, 10, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
-
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = 160; workCanvas.height = 120;
-    const wctx = workCanvas.getContext('2d');
-
-    document.getElementById('btnScanRef').onclick = () => {
-      if (!video.videoWidth) return;
-      wctx.drawImage(video, 0, 0, 160, 120);
-      refFrame = wctx.getImageData(0, 0, 160, 120).data;
-      document.getElementById('camStatus').textContent = 'Referenz (leeres Board) gespeichert.';
-    };
-
-    document.getElementById('btnDetectDart').onclick = () => {
-      if (!video.videoWidth || !refFrame) {
-        document.getElementById('camStatus').textContent = 'Erst Kamera starten und leeres Board scannen.';
-        return;
-      }
-      wctx.drawImage(video, 0, 0, 160, 120);
-      const cur = wctx.getImageData(0, 0, 160, 120).data;
-      let sumX = 0, sumY = 0, count = 0;
-      for (let y = 0; y < 120; y++) {
-        for (let x = 0; x < 160; x++) {
-          const i = (y * 160 + x) * 4;
-          const diff = Math.abs(cur[i] - refFrame[i]) + Math.abs(cur[i+1] - refFrame[i+1]) + Math.abs(cur[i+2] - refFrame[i+2]);
-          if (diff > 90) { sumX += x; sumY += y; count++; }
-        }
-      }
-      if (count < 15) {
-        document.getElementById('camStatus').textContent = 'Keine klare Änderung erkannt.';
-        return;
-      }
-      const nx = (sumX / count) / 160;
-      const ny = (sumY / count) / 120;
-      const cx = calibPts.length === 4 ? (calibPts[0].x + calibPts[2].x) / 2 : 0.5;
-      const cy = calibPts.length === 4 ? (calibPts[0].y + calibPts[2].y) / 2 : 0.5;
-      const dx = nx - cx, dy = ny - cy;
-      let deg = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
-      const sec = sectors[Math.floor(((deg + 9) % 360) / 18)];
-      setSlotHit(sec, 1, 'NUM');
-      document.getElementById('camStatus').textContent = `Differenz-Treffer: S${sec} (Pixel: ${count})`;
-    };
 
     render();
   </script>
