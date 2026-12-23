@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>DartMind Vision – Dual-Screen &amp; Camera Calibration</title>
+  <style>
+    :root {
+      --bg: #07080c;
+      --panel: rgba(24, 26, 33, 0.88);
+      --panel-2: rgba(34, 37, 47, 0.92);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f5f7fb;
+      --muted: #9aa3b2;
+      --accent: #0a84ff;
+      --ok: #30d158;
+      --warn: #ff9f0a;
+      --danger: #ff453a;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      min-height: 100%;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: rgba(10, 12, 17, 0.88);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand { font-weight: 700; font-size: 15px; letter-spacing: 0.2px; }
+    .mode-group { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.warn { border-color: rgba(255, 159, 10, 0.45); color: #ffd48a; }
+    button.ok { border-color: rgba(48, 209, 88, 0.45); color: #9df5b4; }
+    button.danger { border-color: rgba(255, 69, 58, 0.45); color: #ff9c96; }
+
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 14px;
+      display: grid;
+      gap: 14px;
+    }
+
+    .dual-grid {
+      display: grid;
+      grid-template-columns: minmax(320px, 430px) 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .dual-grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+    }
+
+    .island {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: #000;
+      border: 1px solid rgba(255,255,255,0.14);
+      font-size: 12px;
+      margin-bottom: 12px;
+    }
+
+    .dart-slots {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .slot {
+      padding: 10px 8px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      text-align: center;
+      cursor: pointer;
+    }
+    .slot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+    .slot .lbl { font-size: 10px; color: var(--muted); }
+    .slot .val { font-size: 18px; font-weight: 700; margin-top: 2px; }
+
+    .mult-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+    .num-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 8px; }
+    .special-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+
+    .tv-stage-wrap {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .tv-16-9 {
+      width: min(100%, calc((100vh - 110px) * 16 / 9));
+      aspect-ratio: 16 / 9;
+      container-type: inline-size;
+      background: radial-gradient(circle at 50% 0%, #1c2438 0%, #0b0d14 70%);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 3.5cqw;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      overflow: hidden;
+    }
+    .tv-players {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3cqw;
+      align-items: center;
+      height: 100%;
+    }
+    .tv-player {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 2.5cqw;
+      padding: 2.5cqw;
+      text-align: center;
+    }
+    .tv-player.active { border-color: var(--accent); background: rgba(10,132,255,0.12); }
+    .tv-name { font-size: 3.2cqw; color: var(--muted); font-weight: 600; }
+    .tv-score { font-size: 16cqw; font-weight: 800; line-height: 1; margin: 1cqw 0; font-variant-numeric: tabular-nums; }
+    .tv-stats { display: flex; justify-content: center; gap: 4cqw; font-size: 2.8cqw; color: var(--muted); }
+    .tv-checkout {
+      text-align: center;
+      font-size: 3.2cqw;
+      font-weight: 700;
+      color: var(--ok);
+      padding-top: 1.5cqw;
+    }
+
+    .cam-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    video, canvas.overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DartMind Vision</div>
+    <div class="mode-group">
+      <button id="btnModeDual" class="active">Dual-Screen</button>
+      <button id="btnModePhone">Nur iPhone</button>
+      <button id="btnModeTV">Nur Monitor (16:9)</button>
+      <button id="btnOpenTV">TV-Fenster</button>
+      <button id="btnCamDrawer" class="warn">Kamera &amp; Kalibrierung</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="camPanel" class="card hidden">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div>
+          <strong>Kamera, 4-Punkt-Homografie &amp; Differenzbild</strong>
+          <div id="camStatus" class="muted">Hinweis: Kamera erfordert HTTPS oder localhost.</div>
+        </div>
+        <div class="row">
+          <button id="btnStartCam" class="ok">Kamera starten</button>
+          <button id="btnResetPts">Punkte reset</button>
+          <button id="btnScanRef" class="warn">Leeres Board scannen</button>
+          <button id="btnDetectDart" class="ok">Dart erfassen</button>
+        </div>
+      </div>
+      <div class="cam-box">
+        <video id="video" playsinline muted autoplay></video>
+        <canvas id="calibCanvas" class="overlay"></canvas>
+      </div>
+      <div id="calibHint" class="muted" style="margin-top: 8px;">
+        Tippe 4 Punkte am äußeren Doppelring: 1) oben (20/1), 2) rechts (6/10), 3) unten (19/3), 4) links (11/14).
+      </div>
+    </section>
+
+    <div id="dualLayout" class="dual-grid">
+      <section id="phonePanel" class="card">
+        <div class="island">
+          <span id="syncState">Sync: bereit</span>
+          <span id="turnInfo">Leg 1 · Spieler 1</span>
+        </div>
+
+        <div class="dart-slots">
+          <div class="slot selected" data-slot="0"><div class="lbl">Dart 1</div><div class="val" id="slot0">-</div></div>
+          <div class="slot" data-slot="1"><div class="lbl">Dart 2</div><div class="val" id="slot1">-</div></div>
+          <div class="slot" data-slot="2"><div class="lbl">Dart 3</div><div class="val" id="slot2">-</div></div>
+        </div>
+
+        <div class="mult-row">
+          <button class="mult active" data-m="1">Single</button>
+          <button class="mult" data-m="2">Double</button>
+          <button class="mult" data-m="3">Triple</button>
+          <button id="btnUndo" class="danger">Undo</button>
+        </div>
+
+        <div id="numGrid" class="num-grid"></div>
+
+        <div class="special-row">
+          <button id="btn25">25</button>
+          <button id="btnBull">BULL</button>
+          <button id="btnMiss">MISS</button>
+          <button id="btnNextTurn" class="ok">Aufnahme OK</button>
+        </div>
+
+        <div class="row" style="margin-top: 12px; justify-content: space-between;">
+          <button id="btnTogglePreview">TV-Vorschau aus/ein</button>
+          <button id="btnSizePreview">TV-Vorschau größer</button>
+          <button id="btnResetMatch" class="danger">Neues Leg</button>
+        </div>
+
+        <div id="phoneTvWrap" class="tv-stage-wrap" style="margin-top: 12px;"></div>
+      </section>
+
+      <section id="tvPanel" class="card">
+        <div id="tvMount" class="tv-stage-wrap">
+          <div id="tvStage" class="tv-16-9">
+            <div class="tv-players">
+              <div id="tvP0" class="tv-player active">
+                <div class="tv-name">Spieler 1 <span id="tvLegs0">(0 Legs)</span></div>
+                <div id="tvScore0" class="tv-score">501</div>
+                <div class="tv-stats">
+                  <span>AVG <strong id="tvAvg0">0.0</strong></span>
+                  <span>First 9 <strong id="tvF90">0.0</strong></span>
+                </div>
+              </div>
+              <div id="tvP1" class="tv-player">
+                <div class="tv-name">Spieler 2 <span id="tvLegs1">(0 Legs)</span></div>
+                <div id="tvScore1" class="tv-score">501</div>
+                <div class="tv-stats">
+                  <span>AVG <strong id="tvAvg1">0.0</strong></span>
+                  <span>First 9 <strong id="tvF91">0.0</strong></span>
+                </div>
+              </div>
+            </div>
+            <div id="tvCheckout" class="tv-checkout">Checkout: –</div>
+            <div class="muted" style="text-align: center;">DartMind Vision · 16:9 HDMI Scoreboard</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('dartmind_sync_v1') : null;
+    const state = {
+      activePlayer: 0,
+      scores: [501, 501],
+      legs: [0, 0],
+      dartsSum: [0, 0],
+      dartsCount: [0, 0],
+      first9Sum: [0, 0],
+      first9Darts: [0, 0],
+      currentDarts: [null, null, null],
+      selectedSlot: 0,
+      mult: 1,
+      previewVisible: true,
+      previewLarge: false
+    };
+
+    const CHECKOUTS = {
+      170: 'T20 · T20 · Bull', 167: 'T20 · T19 · Bull', 164: 'T20 · T18 · Bull',
+      161: 'T20 · T17 · Bull', 160: 'T20 · T20 · D20', 120: 'S20 · 20 · D20',
+      100: 'T20 · D20', 80: 'T20 · D10', 60: '20 · D20', 50: 'Bull', 40: 'D20', 32: 'D16'
+    };
+
+    const sectors = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+    const numGrid = document.getElementById('numGrid');
+    for (let n = 1; n <= 20; n++) {
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.onclick = () => setSlotHit(n, state.mult);
+      numGrid.appendChild(b);
+    }
+
+    function hitLabel(hit) {
+      if (!hit) return '-';
+      if (hit.type === 'MISS') return 'MISS';
+      if (hit.type === 'BULL') return 'BULL';
+      if (hit.type === '25') return '25';
+      return (hit.m === 3 ? 'T' : hit.m === 2 ? 'D' : 'S') + hit.n;
+    }
+
+    function hitPoints(hit) {
+      if (!hit) return 0;
+      if (hit.type === 'MISS') return 0;
+      if (hit.type === 'BULL') return 50;
+      if (hit.type === '25') return 25;
+      return hit.n * hit.m;
+    }
+
+    function setSlotHit(n, m, type = 'NUM') {
+      state.currentDarts[state.selectedSlot] = { n, m, type };
+      state.selectedSlot = (state.selectedSlot + 1) % 3;
+      broadcastAndRender();
+    }
+
+    function commitTurn() {
+      const p = state.activePlayer;
+      const hits = state.currentDarts.filter(Boolean);
+      if (!hits.length) return;
+      const turnPts = hits.reduce((a, h) => a + hitPoints(h), 0);
+      const remaining = state.scores[p] - turnPts;
+
+      state.dartsSum[p] += turnPts;
+      state.dartsCount[p] += hits.length;
+      if (state.dartsCount[p] <= 9) {
+        state.first9Sum[p] += turnPts;
+        state.first9Darts[p] += hits.length;
+      }
+
+      if (remaining === 0) {
+        state.legs[p] += 1;
+        state.scores = [501, 501];
+        state.activePlayer = (p + 1) % 2;
+      } else if (remaining > 1) {
+        state.scores[p] = remaining;
+        state.activePlayer = (p + 1) % 2;
+      } else {
+        state.activePlayer = (p + 1) % 2;
+      }
+      state.currentDarts = [null, null, null];
+      state.selectedSlot = 0;
+      broadcastAndRender();
+    }
+
+    function render() {
+      [0, 1, 2].forEach(i => {
+        const el = document.getElementById('slot' + i);
+        el.classList.toggle('selected', i === state.selectedSlot);
+        document.getElementById('slot' + i).textContent = hitLabel(state.currentDarts[i]);
+      });
+
+      document.getElementById('turnInfo').textContent = `Leg ${state.legs[0] + state.legs[1] + 1} · Spieler ${state.activePlayer + 1}`;
+
+      [0, 1].forEach(p => {
+        document.getElementById('tvP' + p).classList.toggle('active', state.activePlayer === p);
+        document.getElementById('tvScore' + p).textContent = state.scores[p];
+        document.getElementById('tvLegs' + p).textContent = `(${state.legs[p]} Legs)`;
+        const avg = state.dartsCount[p] ? ((state.dartsSum[p] / state.dartsCount[p]) * 3).toFixed(1) : '0.0';
+        const f9 = state.first9Darts[p] ? ((state.first9Sum[p] / state.first9Darts[p]) * 3).toFixed(1) : '0.0';
+        document.getElementById('tvAvg' + p).textContent = avg;
+        document.getElementById('tvF9' + p).textContent = f9;
+      });
+
+      const rem = state.scores[state.activePlayer];
+      const co = CHECKOUTS[rem] || (rem <= 40 && rem % 2 === 0 ? `D${rem / 2}` : '–');
+      document.getElementById('tvCheckout').textContent = `Checkout (${state.activePlayer + 1}): ${co}`;
+    }
+
+    function broadcastAndRender() {
+      render();
+      if (channel) channel.postMessage({ type: 'state', state });
+    }
+
+    if (channel) {
+      channel.onmessage = (ev) => {
+        if (ev.data?.type === 'state') {
+          Object.assign(state, ev.data.state);
+          render();
+        }
+      };
+    }
+
+    document.querySelectorAll('.slot').forEach(el => {
+      el.onclick = () => { state.selectedSlot = Number(el.dataset.slot); render(); };
+    });
+    document.querySelectorAll('.mult').forEach(btn => {
+      btn.onclick = () => {
+        state.mult = Number(btn.dataset.m);
+        document.querySelectorAll('.mult').forEach(b => b.classList.toggle('active', b === btn));
+      };
+    });
+    document.getElementById('btn25').onclick = () => setSlotHit(25, 1, '25');
+    document.getElementById('btnBull').onclick = () => setSlotHit(50, 1, 'BULL');
+    document.getElementById('btnMiss').onclick = () => setSlotHit(0, 0, 'MISS');
+    document.getElementById('btnUndo').onclick = () => { state.currentDarts[state.selectedSlot] = null; broadcastAndRender(); };
+    document.getElementById('btnNextTurn').onclick = commitTurn;
+    document.getElementById('btnResetMatch').onclick = () => {
+      state.scores = [501, 501]; state.activePlayer = 0; state.currentDarts = [null, null, null];
+      broadcastAndRender();
+    };
+
+    const dualLayout = document.getElementById('dualLayout');
+    const phonePanel = document.getElementById('phonePanel');
+    const tvPanel = document.getElementById('tvPanel');
+    const tvStage = document.getElementById('tvStage');
+    const tvMount = document.getElementById('tvMount');
+    const phoneTvWrap = document.getElementById('phoneTvWrap');
+
+    function setViewMode(mode) {
+      ['btnModeDual', 'btnModePhone', 'btnModeTV'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (mode === 'dual') {
+        document.getElementById('btnModeDual').classList.add('active');
+        dualLayout.className = 'dual-grid';
+        phonePanel.classList.remove('hidden');
+        tvPanel.classList.remove('hidden');
+        tvMount.appendChild(tvStage);
+        tvStage.style.width = '';
+      } else if (mode === 'phone') {
+        document.getElementById('btnModePhone').classList.add('active');
+        dualLayout.className = '';
+        phonePanel.classList.remove('hidden');
+        tvPanel.classList.add('hidden');
+        if (state.previewVisible) phoneTvWrap.appendChild(tvStage);
+        tvStage.style.width = state.previewLarge ? '100%' : 'min(100%, 420px)';
+      } else {
+        document.getElementById('btnModeTV').classList.add('active');
+        dualLayout.className = '';
+        phonePanel.classList.add('hidden');
+        tvPanel.classList.remove('hidden');
+        tvMount.appendChild(tvStage);
+        tvStage.style.width = '';
+      }
+    }
+
+    document.getElementById('btnModeDual').onclick = () => setViewMode('dual');
+    document.getElementById('btnModePhone').onclick = () => setViewMode('phone');
+    document.getElementById('btnModeTV').onclick = () => setViewMode('tv');
+    document.getElementById('btnOpenTV').onclick = () => {
+      const w = window.open(location.href, 'DartMindTV', 'width=1280,height=720');
+      if (w) setTimeout(() => channel?.postMessage({ type: 'state', state }), 400);
+    };
+    document.getElementById('btnTogglePreview').onclick = () => {
+      state.previewVisible = !state.previewVisible;
+      setViewMode('phone');
+    };
+    document.getElementById('btnSizePreview').onclick = () => {
+      state.previewLarge = !state.previewLarge;
+      setViewMode('phone');
+    };
+
+    const camPanel = document.getElementById('camPanel');
+    const video = document.getElementById('video');
+    const calibCanvas = document.getElementById('calibCanvas');
+    const ctx = calibCanvas.getContext('2d');
+    let calibPts = [];
+    let refFrame = null;
+
+    document.getElementById('btnCamDrawer').onclick = () => camPanel.classList.toggle('hidden');
+
+    document.getElementById('btnStartCam').onclick = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = stream;
+        document.getElementById('camStatus').textContent = 'Kamera aktiv.';
+      } catch (e) {
+        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS/localhost nötig): ' + e.message;
+      }
+    };
+
+    calibCanvas.onclick = (e) => {
+      if (calibPts.length >= 4) return;
+      const r = calibCanvas.getBoundingClientRect();
+      calibPts.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+      drawCalib();
+    };
+
+    document.getElementById('btnResetPts').onclick = () => { calibPts = []; drawCalib(); };
+
+    function drawCalib() {
+      calibCanvas.width = calibCanvas.clientWidth || 640;
+      calibCanvas.height = calibCanvas.clientHeight || 480;
+      ctx.clearRect(0, 0, calibCanvas.width, calibCanvas.height);
+      if (calibPts.length > 1) {
+        ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        calibPts.forEach((p, i) => i ? ctx.lineTo(p.x * calibCanvas.width, p.y * calibCanvas.height) : ctx.moveTo(p.x * calibCanvas.width, p.y * calibCanvas.height));
+        if (calibPts.length === 4) ctx.closePath();
+        ctx.stroke();
+      }
+      calibPts.forEach((p, i) => {
+        ctx.fillStyle = '#30d158';
+        ctx.beginPath(); ctx.arc(p.x * calibCanvas.width, p.y * calibCanvas.height, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.fillText(String(i + 1), p.x * calibCanvas.width + 10, p.y * calibCanvas.height + 4);
+      });
+    }
+
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = 160; workCanvas.height = 120;
+    const wctx = workCanvas.getContext('2d');
+
+    document.getElementById('btnScanRef').onclick = () => {
+      if (!video.videoWidth) return;
+      wctx.drawImage(video, 0, 0, 160, 120);
+      refFrame = wctx.getImageData(0, 0, 160, 120).data;
+      document.getElementById('camStatus').textContent = 'Referenz (leeres Board) gespeichert.';
+    };
+
+    document.getElementById('btnDetectDart').onclick = () => {
+      if (!video.videoWidth || !refFrame) {
+        document.getElementById('camStatus').textContent = 'Erst Kamera starten und leeres Board scannen.';
+        return;
+      }
+      wctx.drawImage(video, 0, 0, 160, 120);
+      const cur = wctx.getImageData(0, 0, 160, 120).data;
+      let sumX = 0, sumY = 0, count = 0;
+      for (let y = 0; y < 120; y++) {
+        for (let x = 0; x < 160; x++) {
+          const i = (y * 160 + x) * 4;
+          const diff = Math.abs(cur[i] - refFrame[i]) + Math.abs(cur[i+1] - refFrame[i+1]) + Math.abs(cur[i+2] - refFrame[i+2]);
+          if (diff > 90) { sumX += x; sumY += y; count++; }
+        }
+      }
+      if (count < 15) {
+        document.getElementById('camStatus').textContent = 'Keine klare Änderung erkannt.';
+        return;
+      }
+      const nx = (sumX / count) / 160;
+      const ny = (sumY / count) / 120;
+      const cx = calibPts.length === 4 ? (calibPts[0].x + calibPts[2].x) / 2 : 0.5;
+      const cy = calibPts.length === 4 ? (calibPts[0].y + calibPts[2].y) / 2 : 0.5;
+      const dx = nx - cx, dy = ny - cy;
+      let deg = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+      const sec = sectors[Math.floor(((deg + 9) % 360) / 18)];
+      setSlotHit(sec, 1, 'NUM');
+      document.getElementById('camStatus').textContent = `Differenz-Treffer: S${sec} (Pixel: ${count})`;
+    };
+
+    render();
+  </script>
+</body>
+</html>
