@@ -221,14 +221,84 @@
       object-fit: cover;
       pointer-events: none;
     }
-    canvas.overlay {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      cursor: crosshair;
-      touch-action: none;
+    // 3x3-Matrix invertieren (für H^-1: Board [-1..1] -> Canvas [0..1])
+function invertHomography(H) {
+  const [a, b, c, d, e, f, g, h, i] = H;
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const D = -(b * i - c * h);
+  const E = a * i - c * g;
+  const F = -(a * h - b * g);
+  const G = b * f - c * e;
+  const Hc = -(a * f - c * d);
+  const I = a * e - b * d;
+  const det = a * A + b * B + c * C || 1e-9;
+  return [A/det, D/det, G/det, B/det, E/det, Hc/det, C/det, F/det, I/det];
+}
+
+let invHomography = null;
+
+const origRecomputeHomography = recomputeHomography;
+recomputeHomography = function () {
+  origRecomputeHomography();
+  invHomography = homography ? invertHomography(homography) : null;
+};
+
+function boardToCanvasH(bx, by) {
+  if (!invHomography) return [0, 0];
+  const [nx, ny] = applyH(invHomography, bx, by);
+  return [nx * calibCanvas.width, ny * calibCanvas.height];
+}
+
+function drawDartboardOverlay() {
+  if (calibPts.length !== 4 || !homography) return;
+  if (!invHomography) invHomography = invertHomography(homography);
+
+  const rings = [
+    { r: 0.075, color: 'rgba(255,69,58,0.9)',  w: 1.8 }, // Bull
+    { r: 0.175, color: 'rgba(48,209,88,0.9)',  w: 1.8 }, // 25
+    { r: 0.56,  color: 'rgba(255,214,10,0.75)', w: 1.4 }, // Triple innen
+    { r: 0.65,  color: 'rgba(255,214,10,0.95)', w: 1.8 }, // Triple außen
+    { r: 0.90,  color: 'rgba(10,132,255,0.75)', w: 1.4 }, // Double innen
+    { r: 1.00,  color: 'rgba(10,132,255,0.98)', w: 2.2 }  // Double außen
+  ];
+
+  rings.forEach(ring => {
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = ring.w;
+    ctx.beginPath();
+    for (let a = 0; a <= 360; a += 4) {
+      const rad = a * Math.PI / 180;
+      const [px, py] = boardToCanvasH(Math.cos(rad) * ring.r, Math.sin(rad) * ring.r);
+      a === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  });
+
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < 20; i++) {
+    const rad = ((i * 18 - 9) - 90) * Math.PI / 180;
+    const [x0, y0] = boardToCanvasH(Math.cos(rad) * 0.175, Math.sin(rad) * 0.175);
+    const [x1, y1] = boardToCanvasH(Math.cos(rad) * 1.0,   Math.sin(rad) * 1.0);
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+
+    const lrad = (i * 18 - 90) * Math.PI / 180;
+    const [lx, ly] = boardToCanvasH(Math.cos(lrad) * 1.14, Math.sin(lrad) * 1.14);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(String(SECTORS[i]), lx, ly);
+  }
+}
+
     }
     .controls-grid {
       display: grid;
