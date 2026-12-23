@@ -1,4 +1,4 @@
-<<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
@@ -213,12 +213,22 @@
       overflow: hidden;
       border: 1px solid var(--border);
     }
-    video, canvas.overlay {
+    video {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
+      pointer-events: none;
+    }
+    canvas.overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      cursor: crosshair;
+      touch-action: none;
     }
     .controls-grid {
       display: grid;
@@ -509,4 +519,351 @@
     document.getElementById('btn25').onclick = () => setSlotHit(25, 1, '25');
     document.getElementById('btnBull').onclick = () => setSlotHit(50, 1, 'BULL');
     document.getElementById('btnMiss').onclick = () => setSlotHit(0, 0, 'MISS');
-    document.getElementById('btnUndo').onclick = () => { state.currentDarts[state.selectedSlot] = null
+    document.getElementById('btnUndo').onclick = () => {
+      state.currentDarts[state.selectedSlot] = null;
+      broadcastAndRender();
+    };
+    document.getElementById('btnNextTurn').onclick = commitTurn;
+    document.getElementById('btnResetMatch').onclick = () => {
+      state.scores = [501, 501]; state.activePlayer = 0; state.currentDarts = [null, null, null];
+      broadcastAndRender();
+    };
+
+    const dualLayout = document.getElementById('dualLayout');
+    const phonePanel = document.getElementById('phonePanel');
+    const tvPanel = document.getElementById('tvPanel');
+    const tvStage = document.getElementById('tvStage');
+    const tvMount = document.getElementById('tvMount');
+    const phoneTvWrap = document.getElementById('phoneTvWrap');
+
+    function setViewMode(mode) {
+      ['btnModeDual', 'btnModePhone', 'btnModeTV'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (mode === 'dual') {
+        document.getElementById('btnModeDual').classList.add('active');
+        dualLayout.className = 'dual-grid';
+        phonePanel.classList.remove('hidden');
+        tvPanel.classList.remove('hidden');
+        tvMount.appendChild(tvStage);
+        tvStage.style.width = '';
+      } else if (mode === 'phone') {
+        document.getElementById('btnModePhone').classList.add('active');
+        dualLayout.className = '';
+        phonePanel.classList.remove('hidden');
+        tvPanel.classList.add('hidden');
+        if (state.previewVisible) phoneTvWrap.appendChild(tvStage);
+        tvStage.style.width = state.previewLarge ? '100%' : 'min(100%, 420px)';
+      } else {
+        document.getElementById('btnModeTV').classList.add('active');
+        dualLayout.className = '';
+        phonePanel.classList.add('hidden');
+        tvPanel.classList.remove('hidden');
+        tvMount.appendChild(tvStage);
+        tvStage.style.width = '';
+      }
+    }
+
+    document.getElementById('btnModeDual').onclick = () => setViewMode('dual');
+    document.getElementById('btnModePhone').onclick = () => setViewMode('phone');
+    document.getElementById('btnModeTV').onclick = () => setViewMode('tv');
+    document.getElementById('btnOpenTV').onclick = () => {
+      const w = window.open(location.href, 'DartMindTV', 'width=1280,height=720');
+      if (w) setTimeout(() => channel?.postMessage({ type: 'state', state }), 400);
+    };
+    document.getElementById('btnTogglePreview').onclick = () => {
+      state.previewVisible = !state.previewVisible;
+      setViewMode('phone');
+    };
+    document.getElementById('btnSizePreview').onclick = () => {
+      state.previewLarge = !state.previewLarge;
+      setViewMode('phone');
+    };
+
+    // --- Kamera, Homografie & Anlernen (einmalig deklariert) ---
+    const camPanel = document.getElementById('camPanel');
+    const video = document.getElementById('video');
+    const calibCanvas = document.getElementById('calibCanvas');
+    const ctx = calibCanvas.getContext('2d');
+
+    let peer = null;
+    let localStream = null;
+    let dataConn = null;
+    let activeCall = null;
+    const PEER_PREFIX = 'dartmind-cam-';
+
+    function setRemoteStatus(msg) {
+      document.getElementById('remoteStatus').textContent = msg;
+    }
+
+    async function ensureLocalCamera() {
+      if (localStream) return localStream;
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = localStream;
+      return localStream;
+    }
+
+    document.getElementById('btnRoleSender').onclick = async () => {
+      if (typeof Peer === 'undefined') {
+        setRemoteStatus('Fehler: PeerJS konnte nicht geladen werden.');
+        return;
+      }
+      document.getElementById('senderInfo').classList.remove('hidden');
+      document.getElementById('receiverInfo').classList.add('hidden');
+      const code = String(Math.floor(1000 + Math.random() * 9000));
+      document.getElementById('roomCodeDisplay').textContent = code;
+      setRemoteStatus('Warte auf PC-Verbindung…');
+
+      try {
+        await ensureLocalCamera();
+        document.getElementById('camStatus').textContent = 'Kamera aktiv. Handy jetzt ruhig im Stativ lassen.';
+      } catch (e) {
+        document.getElementById('camStatus').textContent = 'Kamera blockiert: ' + e.message;
+      }
+
+      if (peer) peer.destroy();
+      peer = new Peer(PEER_PREFIX + code);
+      peer.on('open', () => setRemoteStatus('Bereit – Code ' + code + ' am PC eingeben'));
+      peer.on('error', (err) => setRemoteStatus('Verbindungsfehler: ' + err.type));
+
+      peer.on('connection', (conn) => {
+        dataConn = conn;
+        conn.on('data', async (msg) => {
+          if (msg === 'REQ_STREAM') {
+            try {
+              const stream = await ensureLocalCamera();
+              activeCall = peer.call(conn.peer, stream);
+              setRemoteStatus('Live-Bild wird an PC gesendet.');
+            } catch (e) {
+              setRemoteStatus('Stream-Fehler: ' + e.message);
+            }
+          }
+        });
+      });
+    };
+
+    document.getElementById('btnRoleReceiver').onclick = () => {
+      document.getElementById('receiverInfo').classList.remove('hidden');
+      document.getElementById('senderInfo').classList.add('hidden');
+      setRemoteStatus('Code vom Handy eingeben.');
+    };
+
+    document.getElementById('btnConnectRemote').onclick = () => {
+      const code = document.getElementById('inpRoomCode').value.trim();
+      if (code.length !== 4) {
+        setRemoteStatus('Bitte 4-stelligen Code eingeben.');
+        return;
+      }
+      if (typeof Peer === 'undefined') {
+        setRemoteStatus('Fehler: PeerJS nicht geladen.');
+        return;
+      }
+      setRemoteStatus('Verbinde mit Handy ' + code + '…');
+      if (peer) peer.destroy();
+      peer = new Peer();
+      peer.on('error', (err) => setRemoteStatus('Fehler: ' + err.type));
+      peer.on('open', () => {
+        const conn = peer.connect(PEER_PREFIX + code);
+        conn.on('open', () => {
+          conn.send('REQ_STREAM');
+          setRemoteStatus('Verbunden – fordere Video an…');
+        });
+      });
+      peer.on('call', (call) => {
+        call.answer();
+        call.on('stream', (remoteStream) => {
+          video.srcObject = remoteStream;
+          video.play?.().catch(() => {});
+          setRemoteStatus('Live-Bild vom Handy aktiv!');
+          document.getElementById('camStatus').textContent = 'Remote-Stream aktiv. Jetzt hier am PC die 4 Punkte setzen.';
+        });
+      });
+    };
+
+    let calibPts = [];
+    let homography = null;
+    let refFrame = null;
+    let maskOverlay = null;
+    let lastTipNorm = null;
+    let showMask = true;
+    let interactionMode = 'calib';
+
+    let learnedSamples = [];
+    try { learnedSamples = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]'); } catch (_) {}
+
+    function updateLearnLabel() {
+      document.getElementById('lblSamples').textContent = String(learnedSamples.length);
+    }
+    updateLearnLabel();
+
+    document.getElementById('btnCamDrawer').onclick = () => {
+      camPanel.classList.toggle('hidden');
+      drawOverlay();
+    };
+
+    document.getElementById('btnStartCam').onclick = async () => {
+      try {
+        await ensureLocalCamera();
+        document.getElementById('camStatus').textContent = 'Kamera aktiv. 4 Punkte setzen und leeres Board scannen.';
+      } catch (e) {
+        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS nötig): ' + e.message;
+      }
+    };
+
+    document.getElementById('btnCalibMode').onclick = () => {
+      interactionMode = 'calib';
+      document.getElementById('btnCalibMode').classList.add('active');
+      document.getElementById('btnTipMode').classList.remove('active');
+    };
+
+    document.getElementById('btnTipMode').onclick = () => {
+      interactionMode = 'tip';
+      document.getElementById('btnTipMode').classList.add('active');
+      document.getElementById('btnCalibMode').classList.remove('active');
+    };
+
+    document.getElementById('btnToggleMask').onclick = () => {
+      showMask = !showMask;
+      document.getElementById('lblMask').textContent = showMask ? 'An' : 'Aus';
+      document.getElementById('btnToggleMask').classList.toggle('active', showMask);
+      drawOverlay();
+    };
+
+    document.getElementById('rngThresh').oninput = (e) => {
+      document.getElementById('lblThresh').textContent = e.target.value;
+    };
+
+    function solveHomography(srcPts, dstPts) {
+      const A = [];
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = srcPts[i];
+        const [u, v] = dstPts[i];
+        A.push([-x, -y, -1, 0, 0, 0, u * x, u * y, u]);
+        A.push([0, 0, 0, -x, -y, -1, v * x, v * y, v]);
+      }
+      const M = A.map(row => row.slice(0, 8));
+      const b = A.map(row => -row[8]);
+      const n = 8;
+      for (let col = 0; col < n; col++) {
+        let piv = col;
+        for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        [M[col], M[piv]] = [M[piv], M[col]];
+        [b[col], b[piv]] = [b[piv], b[col]];
+        const div = M[col][col] || 1e-9;
+        for (let c = col; c < n; c++) M[col][c] /= div;
+        b[col] /= div;
+        for (let r = 0; r < n; r++) {
+          if (r === col) continue;
+          const f = M[r][col];
+          for (let c = col; c < n; c++) M[r][c] -= f * M[col][c];
+          b[r] -= f * b[col];
+        }
+      }
+      return [...b, 1];
+    }
+
+    function applyH(H, x, y) {
+      const w = H[6] * x + H[7] * y + H[8] || 1e-9;
+      return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
+    }
+
+    function recomputeHomography() {
+      if (calibPts.length !== 4) { homography = null; return; }
+      const src = calibPts.map(p => [p.x, p.y]);
+      const dst = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+      homography = solveHomography(src, dst);
+    }
+
+    function applyLearnedBias(bx, by) {
+      if (!learnedSamples.length) return [bx, by];
+      let wSum = 0, dxSum = 0, dySum = 0;
+      for (const s of learnedSamples) {
+        const d = Math.hypot(bx - s.bx, by - s.by);
+        if (d > 0.45) continue;
+        const w = 1 / (d * d + 0.015);
+        wSum += w;
+        dxSum += w * (s.tx - s.bx);
+        dySum += w * (s.ty - s.by);
+      }
+      if (!wSum) return [bx, by];
+      const blend = 0.75;
+      return [bx + (dxSum / wSum) * blend, by + (dySum / wSum) * blend];
+    }
+
+    function boardCoordToHit(bx, by) {
+      const [x, y] = applyLearnedBias(bx, by);
+      const r = Math.hypot(x, y);
+      if (r > 1.18) return { n: 0, m: 0, type: 'MISS', r, deg: 0 };
+      if (r <= 0.075) return { n: 50, m: 1, type: 'BULL', r, deg: 0 };
+      if (r <= 0.175) return { n: 25, m: 1, type: '25', r, deg: 0 };
+      let deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360) % 360;
+      const sector = SECTORS[Math.floor(((deg + 9) % 360) / 18)];
+      let m = 1;
+      if (r >= 0.56 && r <= 0.65) m = 3;
+      else if (r >= 0.90 && r <= 1.04) m = 2;
+      else if (r > 1.04) return { n: 0, m: 0, type: 'MISS', r, deg };
+      return { n: sector, m, type: 'NUM', r, deg };
+    }
+
+    function hitToBoardCoord(hit) {
+      if (hit.type === 'BULL') return [0, 0];
+      if (hit.type === '25') return [0.12, 0];
+      if (hit.type === 'MISS') return [1.2, 0];
+      const idx = SECTORS.indexOf(hit.n);
+      const deg = (idx >= 0 ? idx * 18 : 0) - 90;
+      const rad = deg * Math.PI / 180;
+      const r = hit.m === 3 ? 0.605 : hit.m === 2 ? 0.97 : 0.78;
+      return [Math.cos(rad) * r, Math.sin(rad) * r];
+    }
+
+    calibCanvas.onclick = (e) => {
+      const rect = calibCanvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+
+      if (interactionMode === 'calib') {
+        if (calibPts.length >= 4) return;
+        calibPts.push({ x: nx, y: ny });
+        recomputeHomography();
+        drawOverlay();
+        return;
+      }
+
+      lastTipNorm = { x: nx, y: ny };
+      if (homography) {
+        const [bx, by] = applyH(homography, nx, ny);
+        const hit = boardCoordToHit(bx, by);
+        setSlotHit(hit.n, hit.m, hit.type);
+        document.getElementById('camStatus').textContent = `Spitze gesetzt: ${hitLabel(hit)} (r=${hit.r.toFixed(2)})`;
+      } else {
+        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte setzen.';
+      }
+      drawOverlay();
+    };
+
+    document.getElementById('btnResetPts').onclick = () => {
+      calibPts = []; homography = null; lastTipNorm = null; maskOverlay = null;
+      drawOverlay();
+    };
+
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = 240; workCanvas.height = 180;
+    const wctx = workCanvas.getContext('2d');
+
+    function captureCoverFrame() {
+      if (!video.videoWidth || !video.videoHeight) return null;
+      const vw = video.videoWidth, vh = video.videoHeight;
+      const cw = workCanvas.width, ch = workCanvas.height;
+      const vAspect = vw / vh, cAspect = cw / ch;
+      let sx = 0, sy = 0, sw = vw, sh = vh;
+      if (vAspect > cAspect) {
+        sw = vh * cAspect; sx = (vw - sw) / 2;
+      } else {
+        sh = vw / cAspect; sy = (vh - sh) / 2;
+      }
+      wctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
+      const img = wctx.getImageData(0, 0, cw, ch);
+      let mean = 0;
+      for (let i = 0; i < img.data.length; i += 4) {
+        mean += 0
