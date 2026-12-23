@@ -1,9 +1,10 @@
-<!DOCTYPE html>
+<<!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>DartMind Vision – Homography, Mask &amp; Learning</title>
+  <title>DartMind Vision – Homography, Mask, Learning &amp; Remote Cam</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
       --bg: #07080c;
@@ -62,6 +63,19 @@
     button.ok { border-color: rgba(48, 209, 88, 0.45); color: #9df5b4; }
     button.danger { border-color: rgba(255, 69, 58, 0.45); color: #ff9c96; }
 
+    input[type="text"] {
+      background: #0d1017;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 13px;
+      width: 110px;
+      text-align: center;
+      font-weight: 700;
+      letter-spacing: 1px;
+    }
+
     .container {
       max-width: 1360px;
       margin: 0 auto;
@@ -85,6 +99,30 @@
       border: 1px solid var(--border);
       border-radius: 18px;
       padding: 14px;
+    }
+
+    .remote-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 10px;
+      margin-bottom: 10px;
+      border-radius: 12px;
+      background: rgba(10, 132, 255, 0.08);
+      border: 1px solid rgba(10, 132, 255, 0.35);
+    }
+
+    .room-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--ok);
+      background: rgba(48, 209, 88, 0.12);
+      border: 1px solid rgba(48, 209, 88, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      letter-spacing: 2px;
     }
 
     .island {
@@ -210,7 +248,22 @@
   </header>
 
   <main class="container">
-    <section id="camPanel" class="card hidden">
+    <section id="camPanel" class="card">
+      <div class="remote-bar">
+        <strong style="font-size:12px;">Fernsteuerung (iPhone → PC):</strong>
+        <button id="btnRoleSender" class="ok">Handy-Kamera (Senden)</button>
+        <button id="btnRoleReceiver">PC-Steuerung (Empfangen)</button>
+        <span id="senderInfo" class="row hidden">
+          <span class="muted">Code für PC:</span>
+          <span id="roomCodeDisplay" class="room-badge">----</span>
+        </span>
+        <span id="receiverInfo" class="row hidden">
+          <input id="inpRoomCode" type="text" maxlength="4" placeholder="CODE" inputmode="numeric" />
+          <button id="btnConnectRemote" class="ok">Verbinden</button>
+        </span>
+        <span id="remoteStatus" class="muted" style="margin-left:auto;">Lokal (ohne Fernsteuerung)</span>
+      </div>
+
       <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
         <div>
           <strong>Kamera, 4-Punkt-Homografie &amp; Anlernen</strong>
@@ -251,7 +304,7 @@
 
       <div id="calibHint" class="muted" style="margin-top: 8px;">
         1) 4 Punkte am äußeren Doppelring setzen: oben (20/1), rechts (6/10), unten (19/3), links (11/14).
-        2) Leeres Board scannen. 3) Nach dem Wurf „Dart erfassen“ – bei Fehltreffer im Keypad den echten Treffer wählen und „Korrektur merken“ drücken (oder „Modus: Spitze antippen“).
+        2) Leeres Board scannen. 3) Nach dem Wurf „Dart erfassen“ – bei Fehltreffer im Keypad den echten Treffer wählen und „Korrektur merken“ drücken.
       </div>
     </section>
 
@@ -409,8 +462,7 @@
 
     function render() {
       [0, 1, 2].forEach(i => {
-        const el = document.getElementById('slot' + i);
-        el.classList.toggle('selected', i === state.selectedSlot);
+        document.querySelector(`[data-slot="${i}"]`).classList.toggle('selected', i === state.selectedSlot);
         document.getElementById('slot' + i).textContent = hitLabel(state.currentDarts[i]);
       });
 
@@ -457,410 +509,4 @@
     document.getElementById('btn25').onclick = () => setSlotHit(25, 1, '25');
     document.getElementById('btnBull').onclick = () => setSlotHit(50, 1, 'BULL');
     document.getElementById('btnMiss').onclick = () => setSlotHit(0, 0, 'MISS');
-    document.getElementById('btnUndo').onclick = () => { state.currentDarts[state.selectedSlot] = null; broadcastAndRender(); };
-    document.getElementById('btnNextTurn').onclick = commitTurn;
-    document.getElementById('btnResetMatch').onclick = () => {
-      state.scores = [501, 501]; state.activePlayer = 0; state.currentDarts = [null, null, null];
-      broadcastAndRender();
-    };
-
-    const dualLayout = document.getElementById('dualLayout');
-    const phonePanel = document.getElementById('phonePanel');
-    const tvPanel = document.getElementById('tvPanel');
-    const tvStage = document.getElementById('tvStage');
-    const tvMount = document.getElementById('tvMount');
-    const phoneTvWrap = document.getElementById('phoneTvWrap');
-
-    function setViewMode(mode) {
-      ['btnModeDual', 'btnModePhone', 'btnModeTV'].forEach(id => document.getElementById(id).classList.remove('active'));
-      if (mode === 'dual') {
-        document.getElementById('btnModeDual').classList.add('active');
-        dualLayout.className = 'dual-grid';
-        phonePanel.classList.remove('hidden');
-        tvPanel.classList.remove('hidden');
-        tvMount.appendChild(tvStage);
-        tvStage.style.width = '';
-      } else if (mode === 'phone') {
-        document.getElementById('btnModePhone').classList.add('active');
-        dualLayout.className = '';
-        phonePanel.classList.remove('hidden');
-        tvPanel.classList.add('hidden');
-        if (state.previewVisible) phoneTvWrap.appendChild(tvStage);
-        tvStage.style.width = state.previewLarge ? '100%' : 'min(100%, 420px)';
-      } else {
-        document.getElementById('btnModeTV').classList.add('active');
-        dualLayout.className = '';
-        phonePanel.classList.add('hidden');
-        tvPanel.classList.remove('hidden');
-        tvMount.appendChild(tvStage);
-        tvStage.style.width = '';
-      }
-    }
-
-    document.getElementById('btnModeDual').onclick = () => setViewMode('dual');
-    document.getElementById('btnModePhone').onclick = () => setViewMode('phone');
-    document.getElementById('btnModeTV').onclick = () => setViewMode('tv');
-    document.getElementById('btnOpenTV').onclick = () => {
-      const w = window.open(location.href, 'DartMindTV', 'width=1280,height=720');
-      if (w) setTimeout(() => channel?.postMessage({ type: 'state', state }), 400);
-    };
-    document.getElementById('btnTogglePreview').onclick = () => {
-      state.previewVisible = !state.previewVisible;
-      setViewMode('phone');
-    };
-    document.getElementById('btnSizePreview').onclick = () => {
-      state.previewLarge = !state.previewLarge;
-      setViewMode('phone');
-    };
-
-    // --- Kamera, Homografie & Anlernen ---
-    const camPanel = document.getElementById('camPanel');
-    const video = document.getElementById('video');
-    const calibCanvas = document.getElementById('calibCanvas');
-    const ctx = calibCanvas.getContext('2d');
-
-    let calibPts = []; // normalisierte Bildkoordinaten (0..1) im cover-abgebildeten Raum
-    let homography = null;
-    let refFrame = null;
-    let maskOverlay = null; // ImageData für sichtbare Differenz-Maske
-    let lastTipNorm = null;
-    let showMask = true;
-    let interactionMode = 'calib'; // 'calib' | 'tip'
-
-    let learnedSamples = [];
-    try { learnedSamples = JSON.parse(localStorage.getItem(LEARN_KEY) || '[]'); } catch (_) {}
-
-    function updateLearnLabel() {
-      document.getElementById('lblSamples').textContent = String(learnedSamples.length);
-    }
-    updateLearnLabel();
-
-    document.getElementById('btnCamDrawer').onclick = () => {
-      camPanel.classList.toggle('hidden');
-      drawOverlay();
-    };
-
-    document.getElementById('btnStartCam').onclick = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false
-        });
-        video.srcObject = stream;
-        document.getElementById('camStatus').textContent = 'Kamera aktiv. 4 Punkte setzen und leeres Board scannen.';
-      } catch (e) {
-        document.getElementById('camStatus').textContent = 'Kamera blockiert (HTTPS nötig): ' + e.message;
-      }
-    };
-
-    document.getElementById('btnCalibMode').onclick = () => {
-      interactionMode = 'calib';
-      document.getElementById('btnCalibMode').classList.add('active');
-      document.getElementById('btnTipMode').classList.remove('active');
-    };
-
-    document.getElementById('btnTipMode').onclick = () => {
-      interactionMode = 'tip';
-      document.getElementById('btnTipMode').classList.add('active');
-      document.getElementById('btnCalibMode').classList.remove('active');
-    };
-
-    document.getElementById('btnToggleMask').onclick = () => {
-      showMask = !showMask;
-      document.getElementById('lblMask').textContent = showMask ? 'An' : 'Aus';
-      document.getElementById('btnToggleMask').classList.toggle('active', showMask);
-      drawOverlay();
-    };
-
-    document.getElementById('rngThresh').oninput = (e) => {
-      document.getElementById('lblThresh').textContent = e.target.value;
-    };
-
-    // DLT-Homografie: 4 Bildpunkte -> Einheitskreis [-1..1, -1..1] (äußerer Doppelring)
-    function solveHomography(srcPts, dstPts) {
-      const A = [];
-      for (let i = 0; i < 4; i++) {
-        const [x, y] = srcPts[i];
-        const [u, v] = dstPts[i];
-        A.push([-x, -y, -1, 0, 0, 0, u * x, u * y, u]);
-        A.push([0, 0, 0, -x, -y, -1, v * x, v * y, v]);
-      }
-      // Gauß-Elimination für 8x8 auf h8 = 1
-      const M = A.map(row => row.slice(0, 8));
-      const b = A.map(row => -row[8]);
-      const n = 8;
-      for (let col = 0; col < n; col++) {
-        let piv = col;
-        for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
-        [M[col], M[piv]] = [M[piv], M[col]];
-        [b[col], b[piv]] = [b[piv], b[col]];
-        const div = M[col][col] || 1e-9;
-        for (let c = col; c < n; c++) M[col][c] /= div;
-        b[col] /= div;
-        for (let r = 0; r < n; r++) {
-          if (r === col) continue;
-          const f = M[r][col];
-          for (let c = col; c < n; c++) M[r][c] -= f * M[col][c];
-          b[r] -= f * b[col];
-        }
-      }
-      return [...b, 1];
-    }
-
-    function applyH(H, x, y) {
-      const w = H[6] * x + H[7] * y + H[8] || 1e-9;
-      return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
-    }
-
-    function recomputeHomography() {
-      if (calibPts.length !== 4) { homography = null; return; }
-      const src = calibPts.map(p => [p.x, p.y]);
-      // 1) oben (0, -1), 2) rechts (1, 0), 3) unten (0, 1), 4) links (-1, 0)
-      const dst = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-      homography = solveHomography(src, dst);
-    }
-
-    function applyLearnedBias(bx, by) {
-      if (!learnedSamples.length) return [bx, by];
-      // Lokale IDW-Korrektur (max. Einfluss im Radius 0.35)
-      let wSum = 0, dxSum = 0, dySum = 0;
-      for (const s of learnedSamples) {
-        const d = Math.hypot(bx - s.bx, by - s.by);
-        if (d > 0.45) continue;
-        const w = 1 / (d * d + 0.015);
-        wSum += w;
-        dxSum += w * (s.tx - s.bx);
-        dySum += w * (s.ty - s.by);
-      }
-      if (!wSum) return [bx, by];
-      const blend = 0.75;
-      return [bx + (dxSum / wSum) * blend, by + (dySum / wSum) * blend];
-    }
-
-    function boardCoordToHit(bx, by) {
-      const [x, y] = applyLearnedBias(bx, by);
-      const r = Math.hypot(x, y);
-      if (r > 1.18) return { n: 0, m: 0, type: 'MISS', r, deg: 0 };
-      if (r <= 0.075) return { n: 50, m: 1, type: 'BULL', r, deg: 0 };
-      if (r <= 0.175) return { n: 25, m: 1, type: '25', r, deg: 0 };
-
-      // 0° oben im Uhrzeigersinn
-      let deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360) % 360;
-      const sector = SECTORS[Math.floor(((deg + 9) % 360) / 18)];
-
-      // Relative Ring-Radien bezogen auf äußeren Doppelring (= 1.0)
-      let m = 1;
-      if (r >= 0.56 && r <= 0.65) m = 3;
-      else if (r >= 0.90 && r <= 1.04) m = 2;
-      else if (r > 1.04) return { n: 0, m: 0, type: 'MISS', r, deg };
-
-      return { n: sector, m, type: 'NUM', r, deg };
-    }
-
-    function hitToBoardCoord(hit) {
-      if (hit.type === 'BULL') return [0, 0];
-      if (hit.type === '25') return [0.12, 0];
-      if (hit.type === 'MISS') return [1.2, 0];
-      const idx = SECTORS.indexOf(hit.n);
-      const deg = (idx >= 0 ? idx * 18 : 0) - 90;
-      const rad = deg * Math.PI / 180;
-      const r = hit.m === 3 ? 0.605 : hit.m === 2 ? 0.97 : 0.78;
-      return [Math.cos(rad) * r, Math.sin(rad) * r];
-    }
-
-    calibCanvas.onclick = (e) => {
-      const rect = calibCanvas.getBoundingClientRect();
-      const nx = (e.clientX - rect.left) / rect.width;
-      const ny = (e.clientY - rect.top) / rect.height;
-
-      if (interactionMode === 'calib') {
-        if (calibPts.length >= 4) return;
-        calibPts.push({ x: nx, y: ny });
-        recomputeHomography();
-        drawOverlay();
-        return;
-      }
-
-      // Modus: Spitze antippen
-      lastTipNorm = { x: nx, y: ny };
-      if (homography) {
-        const [bx, by] = applyH(homography, nx, ny);
-        const hit = boardCoordToHit(bx, by);
-        setSlotHit(hit.n, hit.m, hit.type);
-        document.getElementById('camStatus').textContent =
-          `Spitze gesetzt: ${hitLabel(hit)} (r=${hit.r.toFixed(2)})`;
-      } else {
-        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte setzen.';
-      }
-      drawOverlay();
-    };
-
-    document.getElementById('btnResetPts').onclick = () => {
-      calibPts = []; homography = null; lastTipNorm = null; maskOverlay = null;
-      drawOverlay();
-    };
-
-    // Erzeugt ein normiertes Graustufen-Frame (cover-angepasst an Canvas-Aspekt)
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = 240; workCanvas.height = 180;
-    const wctx = workCanvas.getContext('2d');
-
-    function captureCoverFrame() {
-      if (!video.videoWidth || !video.videoHeight) return null;
-      const vw = video.videoWidth, vh = video.videoHeight;
-      const cw = workCanvas.width, ch = workCanvas.height;
-      const vAspect = vw / vh, cAspect = cw / ch;
-      let sx = 0, sy = 0, sw = vw, sh = vh;
-      if (vAspect > cAspect) {
-        sw = vh * cAspect;
-        sx = (vw - sw) / 2;
-      } else {
-        sh = vw / cAspect;
-        sy = (vh - sh) / 2;
-      }
-      wctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
-      const img = wctx.getImageData(0, 0, cw, ch);
-      // Helligkeits-Mittelwert für grobe Belichtungs-Normierung
-      let mean = 0;
-      for (let i = 0; i < img.data.length; i += 4) {
-        mean += 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
-      }
-      mean /= (cw * ch);
-      return { data: img.data, mean, w: cw, h: ch };
-    }
-
-    document.getElementById('btnScanRef').onclick = () => {
-      refFrame = captureCoverFrame();
-      if (!refFrame) return;
-      maskOverlay = null;
-      document.getElementById('camStatus').textContent = 'Referenz (leeres Board) gespeichert.';
-    };
-
-    document.getElementById('btnDetectDart').onclick = () => {
-      const cur = captureCoverFrame();
-      if (!cur || !refFrame) {
-        document.getElementById('camStatus').textContent = 'Erst Kamera starten und leeres Board scannen.';
-        return;
-      }
-      if (!homography) {
-        document.getElementById('camStatus').textContent = 'Erst 4 Kalibrierpunkte am Doppelring setzen.';
-        return;
-      }
-
-      const thresh = Number(document.getElementById('rngThresh').value);
-      const gain = refFrame.mean / Math.max(1, cur.mean);
-      const maskImg = wctx.createImageData(cur.w, cur.h);
-
-      let sumX = 0, sumY = 0, count = 0;
-      const candidates = [];
-
-      for (let y = 0; y < cur.h; y++) {
-        for (let x = 0; x < cur.w; x++) {
-          const i = (y * cur.w + x) * 4;
-          const rCur = Math.min(255, cur.data[i] * gain);
-          const gCur = Math.min(255, cur.data[i+1] * gain);
-          const bCur = Math.min(255, cur.data[i+2] * gain);
-          const diff = (Math.abs(rCur - refFrame.data[i]) + Math.abs(gCur - refFrame.data[i+1]) + Math.abs(bCur - refFrame.data[i+2])) / 3;
-
-          if (diff > thresh) {
-            const nx = x / cur.w, ny = y / cur.h;
-            const [bx, by] = applyH(homography, nx, ny);
-            if (Math.hypot(bx, by) <= 1.22) {
-              maskImg.data[i] = 255; maskImg.data[i+1] = 45; maskImg.data[i+2] = 85; maskImg.data[i+3] = 135;
-              sumX += nx; sumY += ny; count++;
-              candidates.push({ nx, ny, bx, by });
-            }
-          }
-        }
-      }
-
-      maskOverlay = maskImg;
-      if (count < 12) {
-        drawOverlay();
-        document.getElementById('camStatus').textContent = `Zu wenig Änderung (${count} px). Schwellwert prüfen.`;
-        return;
-      }
-
-      // Schwerpunkt der Maske als Startpunkt für Spitze
-      const meanX = sumX / count, meanY = sumY / count;
-      lastTipNorm = { x: meanX, y: meanY };
-      const [bx, by] = applyH(homography, meanX, meanY);
-      const hit = boardCoordToHit(bx, by);
-      setSlotHit(hit.n, hit.m, hit.type);
-      drawOverlay();
-      document.getElementById('camStatus').textContent = `Treffer: ${hitLabel(hit)} (${count} px)`;
-    };
-
-    // Anlernen: aktuellen Slot-Treffer mit letzter erkannter/getippter Board-Position verknüpfen
-    document.getElementById('btnLearnHit').onclick = () => {
-      if (!homography || !lastTipNorm) {
-        document.getElementById('camStatus').textContent = 'Erst Dart erfassen oder Spitze antippen.';
-        return;
-      }
-      const curSlot = state.currentDarts[state.selectedSlot] || state.currentDarts[(state.selectedSlot + 2) % 3];
-      if (!curSlot) {
-        document.getElementById('camStatus').textContent = 'Im Keypad zuerst den echten Treffer wählen.';
-        return;
-      }
-      const [bx, by] = applyH(homography, lastTipNorm.x, lastTipNorm.y);
-      const [tx, ty] = hitToBoardCoord(curSlot);
-      learnedSamples.push({ bx, by, tx, ty });
-      if (learnedSamples.length > 150) learnedSamples.shift();
-      localStorage.setItem(LEARN_KEY, JSON.stringify(learnedSamples));
-      updateLearnLabel();
-      document.getElementById('camStatus').textContent = `Gelernt: ${hitLabel(curSlot)} gemerkt.`;
-    };
-
-    document.getElementById('btnClearLearn').onclick = () => {
-      learnedSamples = [];
-      localStorage.removeItem(LEARN_KEY);
-      updateLearnLabel();
-      document.getElementById('camStatus').textContent = 'Gelernte Korrekturen gelöscht.';
-    };
-
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = 240; maskCanvas.height = 180;
-    const mctx = maskCanvas.getContext('2d');
-
-    function drawOverlay() {
-      calibCanvas.width = calibCanvas.clientWidth || 640;
-      calibCanvas.height = calibCanvas.clientHeight || 480;
-      ctx.clearRect(0, 0, calibCanvas.width, calibCanvas.height);
-
-      if (showMask && maskOverlay) {
-        mctx.putImageData(maskOverlay, 0, 0);
-        ctx.drawImage(maskCanvas, 0, 0, calibCanvas.width, calibCanvas.height);
-      }
-
-      if (calibPts.length > 1) {
-        ctx.strokeStyle = '#0a84ff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        calibPts.forEach((p, i) => i ? ctx.lineTo(p.x * calibCanvas.width, p.y * calibCanvas.height) : ctx.moveTo(p.x * calibCanvas.width, p.y * calibCanvas.height));
-        if (calibPts.length === 4) ctx.closePath();
-        ctx.stroke();
-      }
-
-      calibPts.forEach((p, i) => {
-        ctx.fillStyle = '#30d158';
-        ctx.beginPath();
-        ctx.arc(p.x * calibCanvas.width, p.y * calibCanvas.height, 7, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(String(i + 1), p.x * calibCanvas.width + 10, p.y * calibCanvas.height + 4);
-      });
-
-      if (lastTipNorm) {
-        ctx.strokeStyle = '#ff9f0a';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(lastTipNorm.x * calibCanvas.width, lastTipNorm.y * calibCanvas.height, 10, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    render();
-  </script>
-</body>
-</html>
+    document.getElementById('btnUndo').onclick = () => { state.currentDarts[state.selectedSlot] = null
